@@ -24,17 +24,24 @@ export interface AiIntentResult {
   };
 }
 
-// قائمة نماذج Gemini الرسمية النشطة مع التبديل التلقائي
-const CANDIDATE_MODELS = [
-  "gemini-1.5-flash",
-  "gemini-2.0-flash",
-  "gemini-1.5-flash-latest",
-  "gemini-1.5-pro"
-];
+// قائمة نماذج Gemini النشطة (تقرأ النموذج المفضل من البيئة أولاً ثم البدائل)
+const CANDIDATE_MODELS = Array.from(
+  new Set(
+    [
+      process.env.GEMINI_MODEL,
+      "gemini-flash-latest",
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+    ]
+      .filter((m): m is string => Boolean(m && m.trim()))
+      .map((m) => m.trim())
+  )
+);
 
 // معلومات وهوية شركة MG Group الرسمية
 export const MG_COMPANY_INFO = {
-  name: "MG Group (مجموعة إم جي للأجهزة الكهربائية)",
+  name: "شركة المصطفى | MG Group (تجهيزات منزلية وتجارية بمعايير الشركات الكبرى)",
+  websiteUrl: "https://elmostafagroup.com/",
   agentType: "وكيل وموزع معتمد لكبرى ماركات الأجهزة الكهربائية والمنزلية وتجهيزات الكافيهات",
   showroomAddress: "13 شارع جسر السويس، مصر الجديدة، القاهرة (أمام محطة مترو جسر السويس مباشرة)",
   locationUrl: "https://maps.app.goo.gl/MGGroup13GesrSuez",
@@ -277,6 +284,7 @@ export async function askGeminiWithIntent(
 بيانات الشركة الثابتة:
 - الصفة: وكيل وموزع معتمد لكبرى ماركات الأجهزة الكهربائية والتجهيزات.
 - المعرض الرئيسي: 13 شارع جسر السويس، مصر الجديدة، القاهرة (أمام محطة مترو جسر السويس).
+- الموقع الإلكتروني الرسمي والمتجر المعتمد: https://elmostafagroup.com/
 - اللوكيشن: https://maps.app.goo.gl/MGGroup13GesrSuez
 - هاتف وواتساب المبيعات: +20 12 21584153.
 - سياسة البيع: نظام تسعير مزدوج (قطاعي للمستهلكين والشقق، وجملة بكميات خاصة للتجار والكافيهات والمطاعم)، مع إمكانية عمل مقايسات (Quotations) لتجهيز الكافيهات والشقق.
