@@ -7,28 +7,49 @@ import OrdersTab from "./OrdersTab";
 import ProductsTab from "./ProductsTab";
 import WhatsAppTab from "./WhatsAppTab";
 import InvoicesTab from "./InvoicesTab";
-import StaffTab from "./StaffTab";
 import LoginPage from "./LoginPage";
-import DeliveryPortal from "./DeliveryPortal";
 import ExpensesTab from "./ExpensesTab";
 import CustomersTab from "./CustomersTab";
 import WarrantyTab from "./WarrantyTab";
+import { RepsUnifiedHubPage } from "./b2b/admin/RepsUnifiedHubPage";
 
-const API_BASE_URL = "http://localhost:3000/api";
+import { lazy, Suspense } from "react";
+
+
+const B2BRepAppLazy = lazy(() => import("./b2b/rep/B2BRepApp").then((m) => ({ default: m.B2BRepApp })));
+const DeliveryPortalLazy = lazy(() => import("./DeliveryPortal"));
+import { Toaster } from "sonner";
+
+const API_BASE_URL = "/api";
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<Staff | null>(() => {
-    const saved = localStorage.getItem("erp_user");
-    return saved ? JSON.parse(saved) : null;
-  });
+  // SECURITY: never hydrate the authenticated identity/role from localStorage.
+  // It is user-editable. The token is validated against /api/auth/me, which
+  // re-checks the staff account and role in the database.
+  const [currentUser, setCurrentUser] = useState<Staff | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
 
-  const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    try {
+      const legacy: Record<string, NavTab> = {
+        b2b_merchants: "settings",
+        b2b_fields: "settings",
+        custody_manager: "settings",
+        staff: "settings",
+        settings: "settings",
+      };
+      const p = new URLSearchParams(window.location.search).get("tab") as NavTab;
+      if (p) return legacy[p] || p;
+      if (window.location.hash.toLowerCase().includes("rep")) return "b2b_rep_app";
+    } catch {}
+    return "dashboard";
+  });
   const [orders, setOrders] = useState<Order[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [previewDelivery, setPreviewDelivery] = useState<boolean>(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     return (localStorage.getItem("erp_theme") as "dark" | "light") || "dark";
   });
@@ -49,8 +70,50 @@ export default function App() {
 
   const handleLoginSuccess = (user: Staff) => {
     setCurrentUser(user);
-    refreshAll();
   };
+
+  // Validate the stored JWT on every page load instead of trusting the cached
+  // user object. Expired/deleted/demoted accounts are rejected by the server.
+  useEffect(() => {
+    let cancelled = false;
+
+    const verifySession = async () => {
+      const token = localStorage.getItem("erp_token");
+      if (!token) {
+        if (!cancelled) setAuthChecking(false);
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/me");
+        if (!res.ok) throw new Error("unauthorized");
+        const data = await res.json();
+        if (!cancelled && data?.user) {
+          setCurrentUser(data.user);
+          localStorage.setItem("erp_user", JSON.stringify(data.user));
+        }
+      } catch {
+        localStorage.removeItem("erp_token");
+        localStorage.removeItem("erp_user");
+        if (!cancelled) setCurrentUser(null);
+      } finally {
+        if (!cancelled) setAuthChecking(false);
+      }
+    };
+
+    verifySession();
+
+    const onAuthExpired = () => {
+      setCurrentUser(null);
+      setAuthChecking(false);
+    };
+    window.addEventListener("auth:expired", onAuthExpired);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("auth:expired", onAuthExpired);
+    };
+  }, []);
 
   // جلب الطلبات
   const fetchOrders = async () => {
@@ -85,13 +148,18 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!currentUser) {
+      setLoading(false);
+      return;
+    }
+
     refreshAll();
     const interval = setInterval(() => {
       fetchOrders();
       fetchProducts();
     }, 12000);
     return () => clearInterval(interval);
-  }, []);
+  }, [currentUser]);
 
   // تغيير حالة الأوردر
   const toggleOrderStatus = async (order: Order) => {
@@ -108,6 +176,9 @@ export default function App() {
         setOrders((prev) =>
           prev.map((o) => (o.id === order.id ? { ...o, status: newStatus } : o))
         );
+      } else {
+        const data = await response.json().catch(() => ({}));
+        alert(data.error || "تعذّر تحديث حالة الطلب");
       }
     } catch (error) {
       console.error("خطأ أثناء تحديث حالة الطلب:", error);
@@ -116,20 +187,61 @@ export default function App() {
     }
   };
 
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center" dir="rtl">
+        <div className="flex flex-col items-center gap-3 text-slate-400">
+          <span className="w-8 h-8 border-2 border-indigo-500/30 border-t-indigo-400 rounded-full animate-spin"></span>
+          <span className="text-xs font-semibold">جارٍ التحقق من الجلسة...</span>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return <LoginPage onLoginSuccess={handleLoginSuccess} />;
   }
 
-  // وضع بوابة المندوبين
-  if (currentUser.role === "DELIVERY" || previewDelivery) {
+  // السائقون (DRIVER) يستخدمون بوابة التوصيل؛ المندوبون الميدانيون (REP) صفحة المندوب.
+  if (currentUser.role === "DELIVERY") {
+    if (currentUser.staffType === "DRIVER") {
+      return (
+        <div className="min-h-screen bg-slate-900 flex justify-center" dir="rtl">
+          <div className="w-full max-w-md min-h-screen bg-slate-50 shadow-2xl">
+          <Suspense fallback={<div className="p-6 text-center text-slate-400">Loading...</div>}>
+              <DeliveryPortalLazy currentUser={currentUser} orders={orders} onRefresh={fetchOrders} onLogout={handleLogout} />
+            </Suspense>
+          </div>
+          <Toaster position="bottom-center" richColors />
+        </div>
+      );
+    }
     return (
-      <DeliveryPortal
-        currentUser={currentUser}
-        orders={orders}
-        onRefresh={refreshAll}
-        onLogout={handleLogout}
-        onBackToAdmin={currentUser.role === "ADMIN" ? () => setPreviewDelivery(false) : undefined}
-      />
+      <div className="min-h-screen bg-slate-900 flex justify-center" dir="rtl">
+        <div className="w-full max-w-md min-h-screen bg-slate-50 shadow-2xl">
+          <Suspense fallback={<div className="p-6 text-center text-slate-400">Loading...</div>}>
+            <B2BRepAppLazy currentUser={currentUser} onLogout={handleLogout} />
+          </Suspense>
+        </div>
+        <Toaster position="bottom-center" richColors />
+      </div>
+    );
+  }
+
+  if (activeTab === "b2b_rep_app") {
+    return (
+      <div className="min-h-screen bg-slate-900 flex justify-center" dir="rtl">
+        <div className="w-full max-w-md min-h-screen bg-slate-50 shadow-2xl">
+          <Suspense fallback={<div className="p-6 text-center text-slate-400">Loading...</div>}>
+            <B2BRepAppLazy
+              currentUser={currentUser}
+              onBackToAdmin={() => setActiveTab("settings")}
+              backLabel="لوحة الإدارة"
+            />
+          </Suspense>
+        </div>
+        <Toaster position="bottom-center" richColors />
+      </div>
     );
   }
 
@@ -150,6 +262,8 @@ export default function App() {
         onLogout={handleLogout}
         isCollapsed={isSidebarCollapsed}
         setIsCollapsed={setIsSidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onMobileClose={() => setMobileMenuOpen(false)}
         theme={theme}
         orderCount={orders.length}
         lowStockCount={lowStockCount}
@@ -164,8 +278,7 @@ export default function App() {
           currentUser={currentUser}
           onRefresh={refreshAll}
           loading={loading}
-          onToggleDeliveryPreview={() => setPreviewDelivery(!previewDelivery)}
-          previewDelivery={previewDelivery}
+          onMenuClick={() => setMobileMenuOpen(true)}
         />
 
         {/* جسم الصفحة الرئيسي بحسب التبويب النشط */}
@@ -179,6 +292,8 @@ export default function App() {
               theme={theme}
             />
           )}
+
+          {activeTab === "settings" && <RepsUnifiedHubPage currentRole={currentUser.role} />}
 
           {activeTab === "orders" && (
             <OrdersTab
@@ -209,11 +324,12 @@ export default function App() {
             <InvoicesTab orders={orders} onRefresh={refreshAll} />
           )}
 
-          {activeTab === "staff" && (
-            <StaffTab currentRole={currentUser.role} />
-          )}
         </main>
       </div>
+
+      <Toaster richColors position="top-center" dir="rtl" />
     </div>
   );
 }
+
+
