@@ -1,6 +1,22 @@
 import { Response } from "express";
 import prisma from "./prisma";
 
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/** Escapes HTML special characters to prevent XSS in server-rendered HTML. */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch]);
+}
+
+export const PRINT_HTML_CSP =
+  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self' data:";
+
 export async function renderInvoiceHtml(orderId: number, res: Response) {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -13,25 +29,29 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
   });
 
   if (!order) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Content-Security-Policy", PRINT_HTML_CSP);
     res.status(404).send("<h1>الطلب غير موجود</h1>");
     return;
   }
+
+  const orderCodeShort = escapeHtml(order.orderCode.slice(0, 8).toUpperCase());
 
   const itemsHtml = order.items
     .map(
       (it, idx) => `
     <tr style="background-color: ${idx % 2 === 0 ? "#ffffff" : "#f8fafc"};">
       <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-weight: bold; color: #1e293b;">
-        ${it.product?.name || `منتج #${it.productId}`}
+        ${escapeHtml(it.product?.name || `منتج #${it.productId}`)}
       </td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; text-align: center; color: #4338ca; font-weight: bold;">
-        ${it.quantity}
+        ${escapeHtml(it.quantity)}
       </td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; text-align: left; font-family: monospace;">
-        ${it.unitPrice.toLocaleString()} ج.م
+        ${escapeHtml(it.unitPrice.toLocaleString())} ج.م
       </td>
       <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; text-align: left; font-family: monospace; font-weight: bold; color: #0f172a;">
-        ${(it.unitPrice * it.quantity).toLocaleString()} ج.م
+        ${escapeHtml((it.unitPrice * it.quantity).toLocaleString())} ج.م
       </td>
     </tr>
   `
@@ -43,7 +63,7 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <title>فاتورة ضريبية - #${order.orderCode.slice(0, 8).toUpperCase()}</title>
+  <title>فاتورة ضريبية - #${orderCodeShort}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
@@ -108,13 +128,13 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
     <!-- Header -->
     <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #f1f5f9; padding-bottom: 25px;">
       <div>
-        <h1 style="margin: 0; color: #1e1b4b; font-size: 26px; font-weight: 900;">متجر التجارة والمبيعات الذكية</h1>
-        <p style="margin: 4px 0 0; color: #64748b; font-size: 13px;">فاتورة مبيعات معتمدة ونظام طلبات إلكتروني فوري</p>
-        <p style="margin: 2px 0 0; color: #94a3b8; font-size: 12px;">القاهرة، جمهورية مصر العربية | هاتف: +20 100 000 0000</p>
+        <h1 style="margin: 0; color: #1e1b4b; font-size: 26px; font-weight: 900;">شركة المصطفى | MG Group</h1>
+        <p style="margin: 4px 0 0; color: #64748b; font-size: 13px;">تجهيزات منزلية وتجارية بمعايير الشركات الكبرى</p>
+        <p style="margin: 2px 0 0; color: #94a3b8; font-size: 12px;">🌐 https://elmostafagroup.com/ | 📍 13 جسر السويس، مصر الجديدة | 📞 +20 12 21584153</p>
       </div>
       <div style="text-align: left;">
         <div style="font-size: 13px; font-weight: 800; color: #4338ca; background: #e0e7ff; padding: 6px 14px; border-radius: 10px; font-family: monospace;">
-          INV-#${order.orderCode.slice(0, 8).toUpperCase()}
+          INV-#${orderCodeShort}
         </div>
         <div style="margin-top: 8px;">
           ${
@@ -130,24 +150,24 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
     <div style="display: flex; justify-content: space-between; margin: 30px 0; background: #f8fafc; padding: 20px; border-radius: 16px; border: 1px solid #f1f5f9;">
       <div>
         <div style="font-size: 12px; color: #64748b; font-weight: 700;">بيانات العميل:</div>
-        <div style="font-size: 15px; color: #0f172a; font-weight: 800; margin-top: 4px;">${order.user.name}</div>
-        <div style="font-size: 13px; color: #475569; margin-top: 2px;" dir="ltr">${order.user.phone}</div>
-        <div style="font-size: 13px; color: #64748b; margin-top: 2px;">📍 ${order.user.address}</div>
+        <div style="font-size: 15px; color: #0f172a; font-weight: 800; margin-top: 4px;">${escapeHtml(order.user.name)}</div>
+        <div style="font-size: 13px; color: #475569; margin-top: 2px;" dir="ltr">${escapeHtml(order.user.phone)}</div>
+        <div style="font-size: 13px; color: #64748b; margin-top: 2px;">📍 ${escapeHtml(order.user.address)}</div>
       </div>
       <div style="text-align: left;">
         <div style="font-size: 12px; color: #64748b; font-weight: 700;">تاريخ الإصدار:</div>
         <div style="font-size: 13px; color: #0f172a; font-weight: 700; margin-top: 4px;">
-          ${new Date(order.createdAt).toLocaleDateString("ar-EG", {
+          ${escapeHtml(new Date(order.createdAt).toLocaleDateString("ar-EG", {
             year: "numeric",
             month: "long",
             day: "numeric",
-          })}
+          }))}
         </div>
         <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
-          ${new Date(order.createdAt).toLocaleTimeString("ar-EG", {
+          ${escapeHtml(new Date(order.createdAt).toLocaleTimeString("ar-EG", {
             hour: "2-digit",
             minute: "2-digit",
-          })}
+          }))}
         </div>
       </div>
     </div>
@@ -172,7 +192,7 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
       <div style="width: 280px; background: #eef2ff; border: 2px solid #c7d2fe; padding: 18px; border-radius: 16px;">
         <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #4338ca;">
           <span>المجموع الفرعي:</span>
-          <span style="font-family: monospace; font-weight: 700;">${order.total.toLocaleString()} ج.م</span>
+          <span style="font-family: monospace; font-weight: 700;">${escapeHtml(order.total.toLocaleString())} ج.م</span>
         </div>
         <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #15803d;">
           <span>مصاريف الشحن:</span>
@@ -180,7 +200,7 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
         </div>
         <div style="display: flex; justify-content: space-between; border-top: 2px dashed #c7d2fe; padding-top: 10px; font-size: 16px; font-weight: 900; color: #1e1b4b;">
           <span>الإجمالي النهائي:</span>
-          <span style="font-family: monospace;">${order.total.toLocaleString()} ج.م</span>
+          <span style="font-family: monospace;">${escapeHtml(order.total.toLocaleString())} ج.م</span>
         </div>
       </div>
     </div>
@@ -196,5 +216,6 @@ export async function renderInvoiceHtml(orderId: number, res: Response) {
   `;
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Content-Security-Policy", PRINT_HTML_CSP);
   res.send(html);
 }
