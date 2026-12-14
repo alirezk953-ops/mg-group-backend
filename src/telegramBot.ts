@@ -104,12 +104,18 @@ export function initTelegramBot(): Telegraf<any> | null {
 
   // جلسات المستخدمين المؤقتة
   const userSessions = new Map<number, {
-    step: "IDLE" | "AWAITING_NAME" | "AWAITING_PHONE" | "AWAITING_ADDRESS" | "AWAITING_QUANTITY";
+    step: "IDLE" | "AWAITING_NAME" | "AWAITING_PHONE" | "AWAITING_ADDRESS" | "AWAITING_QUANTITY" | "AWAITING_ORDER_LOOKUP_OTP";
     selectedProductId?: number;
     quantity?: number;
     customerName?: string;
     customerPhone?: string;
     customerAddress?: string;
+    pendingLookupPhone?: string;
+    lookupOtp?: string;
+    lookupOtpExpiresAt?: number;
+    lookupOtpAttempts?: number;
+    verifiedLookupPhone?: string;
+    verifiedLookupUntil?: number;
   }>();
 
   function getSession(chatId: number) {
@@ -504,6 +510,73 @@ export function initTelegramBot(): Telegraf<any> | null {
     }
 
     // 3. استقبال رقم الهاتف
+    // 3. التحقق من رمز ملكية الهاتف قبل عرض الطلبات
+    if (session.step === "AWAITING_ORDER_LOOKUP_OTP") {
+      const code = text.replace(/\s+/g, "");
+      const now = Date.now();
+      const phone = session.pendingLookupPhone || "";
+      const expires = session.lookupOtpExpiresAt || 0;
+      const expected = session.lookupOtp || "";
+      session.lookupOtpAttempts = (session.lookupOtpAttempts || 0) + 1;
+
+      if (!phone || !expected || now > expires) {
+        session.step = "IDLE";
+        session.lookupOtp = undefined;
+        session.pendingLookupPhone = undefined;
+        console.log("[telegram-lookup] otp expired", { chatId: ctx.chat?.id, phone });
+        return ctx.reply("انتهت صلاحية رمز التحقق. أعد المحاولة من البداية.");
+      }
+      if (session.lookupOtpAttempts > 5) {
+        session.step = "IDLE";
+        session.lookupOtp = undefined;
+        session.pendingLookupPhone = undefined;
+        console.log("[telegram-lookup] otp attempts exceeded", { chatId: ctx.chat?.id, phone });
+        return ctx.reply("تم تجاوز عدد المحاولات المسموح بها. أعد المحاولة لاحقاً.");
+      }
+      if (!/^\d{6}$/.test(code) || code !== expected) {
+        console.log("[telegram-lookup] otp mismatch", { chatId: ctx.chat?.id, phone, attempts: session.lookupOtpAttempts });
+        return ctx.reply("رمز التحقق غير صحيح. حاول مرة أخرى.");
+      }
+
+      session.verifiedLookupPhone = phone;
+      session.verifiedLookupUntil = now + 10 * 60 * 1000;
+      session.lookupOtp = undefined;
+      session.pendingLookupPhone = undefined;
+      session.lookupOtpExpiresAt = undefined;
+      session.lookupOtpAttempts = 0;
+      session.step = "IDLE";
+      console.log("[telegram-lookup] otp verified", { chatId: ctx.chat?.id, phone });
+
+      const user = await prisma.user.findUnique({
+        where: { phone },
+        include: {
+          orders: {
+            select: {
+              id: true,
+              orderCode: true,
+              status: true,
+              total: true,
+              createdAt: true,
+              _count: { select: { items: true } },
+            },
+            orderBy: { id: "desc" },
+            take: 5,
+          },
+        },
+      });
+      if (!user || user.orders.length === 0) {
+        return ctx.reply("لم نجد طلبات مرتبطة بهذا الرقم.");
+      }
+      let reply = "طلباتك المسجلة (ملخص):\n\n";
+      for (const ord of user.orders) {
+        const shortCode = String(ord.orderCode || ord.id).slice(0, 4).toUpperCase();
+        const status = ord.status === "Completed" ? "مكتمل" : "قيد المتابعة";
+        reply += `- طلب #${shortCode}... | ${status} | ${Number(ord.total || 0).toLocaleString()} ج.م | ${ord._count.items} صنف\n`;
+      }
+      reply += "\nلعرض مزيد من التفاصيل تواصل مع خدمة العملاء.";
+      return ctx.reply(reply);
+    }
+
     if (session.step === "AWAITING_PHONE") {
       const cleanPhone = text.replace(/[\s-]/g, "");
       const phoneRegex = /^(01[0125][0-9]{8}|\+?[0-9]{10,15})$/;
@@ -513,35 +586,72 @@ export function initTelegramBot(): Telegraf<any> | null {
       }
 
       if (!session.selectedProductId) {
-        const user = await prisma.user.findUnique({
-          where: { phone: cleanPhone },
-          include: {
-            orders: {
-              include: {
-                items: { include: { product: true } },
-              },
-              orderBy: { id: "desc" },
-            },
-          },
-        });
+        const normalizedPhone = cleanPhone;
+        const now = Date.now();
+        const verified =
+          session.verifiedLookupPhone === normalizedPhone &&
+          (session.verifiedLookupUntil || 0) > now;
 
-        session.step = "IDLE";
-        if (!user || user.orders.length === 0) {
-          return ctx.reply("لم نجد أي طلبات سابقة مسجلة بهذا الرقم.");
+        const showLimitedOrders = async () => {
+          const user = await prisma.user.findUnique({
+            where: { phone: normalizedPhone },
+            include: {
+              orders: {
+                select: {
+                  id: true,
+                  orderCode: true,
+                  status: true,
+                  total: true,
+                  createdAt: true,
+                  _count: { select: { items: true } },
+                },
+                orderBy: { id: "desc" },
+                take: 5,
+              },
+            },
+          });
+          if (!user || user.orders.length === 0) {
+            return ctx.reply("لم نجد طلبات مرتبطة بهذا الرقم.");
+          }
+          let reply = "طلباتك المسجلة (ملخص):\n\n";
+          for (const ord of user.orders) {
+            const shortCode = String(ord.orderCode || ord.id).slice(0, 4).toUpperCase();
+            const status = ord.status === "Completed" ? "مكتمل" : "قيد المتابعة";
+            reply += `- طلب #${shortCode}... | ${status} | ${Number(ord.total || 0).toLocaleString()} ج.م | ${ord._count.items} صنف\n`;
+          }
+          reply += "\nلعرض مزيد من التفاصيل تواصل مع خدمة العملاء.";
+          return ctx.reply(reply);
+        };
+
+        if (verified) {
+          session.step = "IDLE";
+          console.log("[telegram-lookup] verified lookup", { chatId: ctx.chat?.id, phone: normalizedPhone });
+          return await showLimitedOrders();
         }
 
-        let reply = `📋 *الطلبات المسجلة للعميل ${user.name}:*\n\n`;
-        user.orders.forEach((ord) => {
-          reply += `🔹 أوردر: \`#${ord.orderCode.slice(0, 8)}\`\n`;
-          reply += `   الحالة: *${ord.status === "Completed" ? "مكتمل ✅" : "قيد التنفيذ ⏳"}*\n`;
-          reply += `   الإجمالي: ${ord.total.toLocaleString()} ج.م\n`;
-          ord.items.forEach((it) => {
-            reply += `   - ${it.product.name} (×${it.quantity})\n`;
-          });
-          reply += "\n";
-        });
+        const otp = String(Math.floor(100000 + Math.random() * 900000));
+        session.pendingLookupPhone = normalizedPhone;
+        session.lookupOtp = otp;
+        session.lookupOtpExpiresAt = now + 5 * 60 * 1000;
+        session.lookupOtpAttempts = 0;
+        session.step = "AWAITING_ORDER_LOOKUP_OTP";
 
-        return ctx.replyWithMarkdown(reply);
+        let sent = false;
+        try {
+          const msg = `رمز التحقق لعرض ملخص طلباتك من MG Group هو: ${otp}\nصالح لمدة 5 دقائق. لا تشاركه مع أحد.`;
+          const wa = await sendWhatsAppTextMessage(normalizedPhone, msg);
+          sent = !!wa?.success;
+        } catch (e) {
+          console.error("[telegram-lookup] otp send failed", e);
+        }
+        console.log("[telegram-lookup] otp requested", { chatId: ctx.chat?.id, phone: normalizedPhone, sent });
+
+        if (!sent) {
+          session.step = "IDLE";
+          return ctx.reply("لم نتمكن من إرسال رمز التحقق إلى هذا الرقم الآن. تأكد أن الرقم صحيح ومفعّل على واتساب ثم حاول مرة أخرى.");
+        }
+
+        return ctx.reply("أرسلنا رمز تحقق إلى واتساب هذا الرقم. أدخل الرمز المكون من 6 أرقام خلال 5 دقائق لتأكيد الملكية وعرض ملخص الطلبات.");
       }
 
       session.customerPhone = cleanPhone;

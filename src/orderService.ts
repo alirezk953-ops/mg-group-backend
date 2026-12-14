@@ -143,26 +143,22 @@ export class OrderService {
       const triggeredAlerts: { productName: string; currentStock: number; minThreshold: number }[] = [];
 
       for (const it of items) {
-        // تحديث المخزون الفرعي (معرض أو مخزن) والمخزون الإجمالي
+        // خصم المخزون الفرعي + الإجمالي ذرياً (منع الرصيد السالب للفرع/الإجمالي)
         const isShowroom = fulfillmentSource === "SHOWROOM";
-        const updateData: any = {
-          stock: { decrement: it.quantity },
-        };
+        const updateData: any = { stock: { decrement: it.quantity } };
+        const where: any = { id: it.productId, stock: { gte: it.quantity } };
 
         if (isShowroom) {
           updateData.showroomStock = { decrement: it.quantity };
+          where.showroomStock = { gte: it.quantity };
         } else {
           updateData.warehouseStock = { decrement: it.quantity };
+          where.warehouseStock = { gte: it.quantity };
         }
 
-        // تحديث ذري: لو كمية تانية حصلت بين الفحص والحسم، الصف هيقع
-        // والـ transaction كله يتراجع — بدل بيع كمية غير موجودة.
-        const claimed = await tx.product.updateMany({
-          where: { id: it.productId, stock: { gte: it.quantity } },
-          data: updateData,
-        });
+        const claimed = await tx.product.updateMany({ where, data: updateData });
         if (claimed.count === 0) {
-          throw new Error(`المخزون تغير أثناء إنشاء الطلب للمنتج رقم ${it.productId} — حاول مرة أخرى`);
+          throw new Error(`المخزون غير كافٍ في ${isShowroom ? "المعرض" : "المخزن"} للمنتج رقم ${it.productId} — حاول كمية أقل أو غيّر مصدر الصرف`);
         }
 
         const updatedProd = await tx.product.findUniqueOrThrow({ where: { id: it.productId } });
