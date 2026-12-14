@@ -771,7 +771,7 @@ router.post("/visits/check-in", ah(async (req: AuthenticatedRequest, res: Respon
   if (!merchant) return res.status(404).json({ error: "المعرض غير موجود" });
   if (!isMerchantVisible(merchant, rep)) return res.status(403).json({ error: "هذا المعرض خارج نطاقك" });
   const active = await prisma.visit.findFirst({ where: { repId: rep.id, status: "IN_PROGRESS" } });
-  if (active) return res.status(409).json({ error: "لديك زيارة مفتوحة بالفعل — أغلقها أولاً", visit: serializeVisit(active) });
+  if (active) return res.status(409).json({ error: "لديك زيارة مفتوحة بالفعل — أنهِ الزيارة الحالية أولاً ثم ابدأ زيارة جديدة.", visit: serializeVisit(active) });
   const { fix, reason } = checkGps(req.body?.gps ?? req.body);
   if (!fix) return invalidGps(res, reason);
   const check = checkMerchantDistance(merchant, fix, rep);
@@ -791,6 +791,9 @@ router.post("/visits/check-in", ah(async (req: AuthenticatedRequest, res: Respon
     if (error?.code === "P2002") {
       const duplicate = await prisma.visit.findFirst({ where: { clientId, repId: rep.id } });
       if (duplicate) return res.json(serializeVisit(duplicate));
+      const active = await prisma.visit.findFirst({ where: { repId: rep.id, status: "IN_PROGRESS" } });
+      if (active) return res.status(409).json({ error: "لديك زيارة مفتوحة بالفعل — أنهِ الزيارة الحالية أولاً ثم ابدأ زيارة جديدة.", visit: serializeVisit(active) });
+      return res.status(409).json({ error: "لا يمكن بدء زيارة جديدة أثناء وجود زيارة مفتوحة." });
     }
     if (error instanceof Error && error.message.includes("زيارة لهذا المعرض")) return res.status(409).json({ error: error.message });
     throw error;
