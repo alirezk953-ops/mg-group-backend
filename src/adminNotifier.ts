@@ -6,16 +6,43 @@
  * سواء جاء من واتساب أو تليجرام أو لوحة التحكم
  */
 
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const ADMIN_CHAT_ID = process.env.ADMIN_TELEGRAM_CHAT_ID;
+import { isMessagingBotsEnabled } from "./env";
+
+function getTelegramBotToken(): string | undefined {
+  return process.env.TELEGRAM_BOT_TOKEN;
+}
+
+function getAdminChatId(): string | undefined {
+  return process.env.ADMIN_TELEGRAM_CHAT_ID;
+}
+
+function resolveAdminChatId(consoleLabel: string, consolePayload?: unknown): string | null {
+  if (!isMessagingBotsEnabled()) {
+    console.info("🔕 تم تخطي تنبيه تيليجرام لأن البوتات معطلة (ENABLE_MESSAGING_BOTS=false).");
+    return null;
+  }
+  const adminChatId = getAdminChatId();
+  if (!adminChatId) {
+    if (consolePayload !== undefined) {
+      console.log(consoleLabel, consolePayload);
+    }
+    return null;
+  }
+  return adminChatId;
+}
 
 /**
  * بيبعت رسالة نصية عبر Telegram Bot API مباشرة (بدون Telegraf)
  */
 async function sendTelegramMessage(chatId: string, text: string): Promise<boolean> {
-  if (!TELEGRAM_BOT_TOKEN || !chatId) return false;
+  if (!isMessagingBotsEnabled()) {
+    console.info("🔕 تم تخطي إرسال رسالة تيليجرام لأن البوتات معطلة (ENABLE_MESSAGING_BOTS=false).");
+    return false;
+  }
+  const botToken = getTelegramBotToken();
+  if (!botToken || !chatId) return false;
   try {
-    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+    const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -41,11 +68,9 @@ async function sendTelegramMessage(chatId: string, text: string): Promise<boolea
  * إرسال رسالة مباشرة إلى شات/جروب الإدارة على تليجرام
  */
 export async function sendAdminDirectAlert(text: string): Promise<boolean> {
-  if (!ADMIN_CHAT_ID) {
-    console.log("📢 [Admin Direct Alert - Console]:\n", text);
-    return false;
-  }
-  return await sendTelegramMessage(ADMIN_CHAT_ID, text);
+  const adminChatId = resolveAdminChatId("📢 [Admin Direct Alert - Console]:\n", text);
+  if (!adminChatId) return false;
+  return await sendTelegramMessage(adminChatId, text);
 }
 
 /**
@@ -66,11 +91,11 @@ export interface OrderNotificationData {
  * 🔔 الدالة الرئيسية — بتبعت تنبيه الإدارة عند كل أوردر جديد
  */
 export async function notifyAdminNewOrder(data: OrderNotificationData): Promise<void> {
-  if (!ADMIN_CHAT_ID) {
-    // لو مفيش Chat ID محدد → نكتفي بـ log في الكونسول فقط
-    console.log("📢 [Admin Alert - Console Only] أوردر جديد:", JSON.stringify(data, null, 2));
-    return;
-  }
+  const adminChatId = resolveAdminChatId(
+    "📢 [Admin Alert - Console Only] أوردر جديد:",
+    JSON.stringify(data, null, 2)
+  );
+  if (!adminChatId) return;
 
   const sourceEmoji =
     data.source === "WhatsApp" ? "💬 واتساب" :
@@ -90,7 +115,7 @@ export async function notifyAdminNewOrder(data: OrderNotificationData): Promise<
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `⏱️ ${new Date().toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}`;
 
-  const sent = await sendTelegramMessage(ADMIN_CHAT_ID, message);
+  const sent = await sendTelegramMessage(adminChatId, message);
 
   if (sent) {
     console.log(`✅ Admin Notifier: تم إرسال تنبيه الأوردر #${data.orderCode.slice(0, 8)} للإدارة.`);
@@ -114,10 +139,11 @@ export interface HumanHandoverNotificationData {
  * 🚨 تنبيه الإدارة لطلب تدخل بشري فوري (Live Agent Handover)
  */
 export async function notifyAdminHumanHandover(data: HumanHandoverNotificationData): Promise<void> {
-  if (!ADMIN_CHAT_ID) {
-    console.log("📢 [Live Support Alert - Console Only]:", JSON.stringify(data, null, 2));
-    return;
-  }
+  const adminChatId = resolveAdminChatId(
+    "📢 [Live Support Alert - Console Only]:",
+    JSON.stringify(data, null, 2)
+  );
+  if (!adminChatId) return;
 
   const sourceEmoji = data.source === "WhatsApp" ? "💬 واتساب" : "✈️ تليجرام";
   const vipBadge = data.isVip ? " 🎖️ *(عميل VIP مميز)*" : "";
@@ -139,7 +165,7 @@ export async function notifyAdminHumanHandover(data: HumanHandoverNotificationDa
     `\`/bot_on ${data.customerPhone}\`\n` +
     `⏱️ ${new Date().toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}`;
 
-  const sent = await sendTelegramMessage(ADMIN_CHAT_ID, message);
+  const sent = await sendTelegramMessage(adminChatId, message);
 
   if (sent) {
     console.log(`🚨 Admin Notifier: تم إرسال تنبيه طلب الدعم البشري للرقم ${data.customerPhone}`);
@@ -156,10 +182,11 @@ export interface LowStockNotificationData {
 }
 
 export async function notifyAdminLowStock(data: LowStockNotificationData): Promise<void> {
-  if (!ADMIN_CHAT_ID) {
-    console.log("⚠️ [Low Stock Alert - Console Only]:", JSON.stringify(data, null, 2));
-    return;
-  }
+  const adminChatId = resolveAdminChatId(
+    "⚠️ [Low Stock Alert - Console Only]:",
+    JSON.stringify(data, null, 2)
+  );
+  if (!adminChatId) return;
 
   const message =
     `⚠️ *تنبيه نقص مخزون عاجل (Low Stock Alert)!*\n` +
@@ -170,8 +197,21 @@ export async function notifyAdminLowStock(data: LowStockNotificationData): Promi
     `🚨 *يُرجى إعطاء أمر توريد جديد وسد العجز في المخزن فوراً.*\n` +
     `⏱️ ${new Date().toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}`;
 
-  const sent = await sendTelegramMessage(ADMIN_CHAT_ID, message);
+  const sent = await sendTelegramMessage(adminChatId, message);
   if (sent) {
     console.log(`⚠️ Admin Notifier: تم إرسال تنبيه نقص المخزون للمنتج ${data.productName}`);
   }
+}
+
+export function escapeMarkdown(text: string): string {
+  if (!text) return '';
+  return text.replace(/([_*\[\]()~>#+\-=|{}.!\\])/g, '\\$1');
+}
+export function maskPhone(phone: string): string {
+  if (!phone || phone.length < 7) return phone || '';
+  return phone.slice(0, 3) + '****' + phone.slice(-4);
+}
+export function truncateText(text: string, maxLen = 100): string {
+  if (!text) return '';
+  return text.length > maxLen ? text.slice(0, maxLen) + '...' : text;
 }

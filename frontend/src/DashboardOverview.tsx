@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   Package,
   Clock,
@@ -8,7 +9,8 @@ import {
   Building2,
   ShieldCheck,
   Plus,
-  ArrowUpRight
+  ArrowUpRight,
+  Briefcase
 } from "lucide-react";
 import type { Order, Product, Staff } from "./types";
 import type { NavTab } from "./Sidebar";
@@ -29,6 +31,25 @@ export default function DashboardOverview({
   theme,
 }: DashboardOverviewProps) {
   const isDark = theme === "dark";
+  const [custodyRisk, setCustodyRisk] = useState<{
+    openCustodyValue: number;
+    cashDueFromReps: number;
+    flaggedCount: number;
+    totalShortageValue: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const token = localStorage.getItem("erp_token");
+    if (!token) return;
+    fetch("/api/custody/dashboard-metrics", {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.success && j.data) setCustodyRisk(j.data);
+      })
+      .catch(() => {});
+  }, []);
 
   // حساب الإحصائيات
   const totalOrders = orders.length;
@@ -313,12 +334,12 @@ export default function DashboardOverview({
               isDark ? "text-white" : "text-slate-900"
             }`}>
               <TrendingUp className="w-4 h-4 text-sky-500" />
-              نظام التسعير المزدوج (B2B vs B2C)
+              توزيع المبيعات (جملة وتجار / قطاعي)
             </h3>
-            <span className={`text-[10px] font-mono font-bold ${
+            <span className={`text-[10px] font-bold ${
               isDark ? "text-slate-400" : "text-slate-600"
             }`}>
-              Dual-Tier
+              ملخص التسعير
             </span>
           </div>
 
@@ -474,6 +495,53 @@ export default function DashboardOverview({
           </div>
         </div>
       </div>
+
+      {/* كروت مخاطر العهدة والمناديب (إضافة معزولة دون مساس بالكروت القديمة) */}
+      {custodyRisk && (
+        <div
+          className={`p-5 rounded-3xl border ${
+            isDark ? "bg-slate-900/70 border-slate-800" : "bg-white border-slate-200 shadow-sm"
+          }`}
+        >
+          <div className="flex items-center justify-between mb-3">
+            <h3 className={`text-sm font-extrabold flex items-center gap-2 ${isDark ? "text-white" : "text-slate-900"}`}>
+              <Briefcase className="w-4 h-4 text-indigo-500" />
+              <span>مؤشرات مخاطر العهدة وحمولات المناديب</span>
+            </h3>
+            <button
+              onClick={() => onNavigate("custody")}
+              className="text-xs font-bold text-indigo-500 hover:underline flex items-center gap-1"
+            >
+              <span>إدارة العهدة</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className={`p-3.5 rounded-2xl border ${isDark ? "bg-slate-950/60 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
+              <span className="text-[11px] text-slate-500 block">قيمة العهدة بالخارج</span>
+              <span className={`text-lg font-black ${isDark ? "text-white" : "text-slate-900"}`}>
+                {custodyRisk.openCustodyValue.toLocaleString("ar-EG")} ج.م
+              </span>
+            </div>
+            <div className={`p-3.5 rounded-2xl border ${isDark ? "bg-slate-950/60 border-slate-800" : "bg-emerald-50 border-emerald-200"}`}>
+              <span className="text-[11px] text-emerald-600 block">الكاش المستحق</span>
+              <span className="text-lg font-black text-emerald-600">
+                {custodyRisk.cashDueFromReps.toLocaleString("ar-EG")} ج.م
+              </span>
+            </div>
+            <div className={`p-3.5 rounded-2xl border ${isDark ? "bg-slate-950/60 border-slate-800" : "bg-amber-50 border-amber-200"}`}>
+              <span className="text-[11px] text-amber-600 block">ملاحظات الرقابة والتنبيهات</span>
+              <span className="text-lg font-black text-amber-600">{custodyRisk.flaggedCount}</span>
+            </div>
+            <div className={`p-3.5 rounded-2xl border ${isDark ? "bg-slate-950/60 border-slate-800" : "bg-rose-50 border-rose-200"}`}>
+              <span className="text-[11px] text-rose-600 block">عجز الجرد</span>
+              <span className="text-lg font-black text-rose-600">
+                {custodyRisk.totalShortageValue.toLocaleString("ar-EG")} ج.م
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

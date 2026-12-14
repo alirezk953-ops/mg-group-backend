@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+﻿import React, { useState, useEffect } from "react";
 import {
   ShieldCheck,
   Search,
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { WarrantyRecord } from "./types";
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 interface WarrantyTabProps {
   theme?: "dark" | "light";
@@ -75,7 +75,7 @@ export default function WarrantyTab({ theme = "dark" }: WarrantyTabProps) {
     setCustName("");
     setCustPhone("");
     setProdName("");
-    setSerialNo(`SN-${Math.floor(100000 + Math.random() * 900000)}`);
+    setSerialNo("");
     setWarrantyMonths("12");
     setWarrantyStatus("ACTIVE");
     setShowWarrantyModal(true);
@@ -526,25 +526,15 @@ export default function WarrantyTab({ theme = "dark" }: WarrantyTabProps) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block mb-1">الرقم التسلسلي (سيريال الجهاز)</label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      placeholder="SN-123456"
-                      value={serialNo}
-                      onChange={(e) => setSerialNo(e.target.value)}
-                      className={`flex-1 border rounded-xl p-2.5 text-xs focus:outline-none focus:border-amber-500 font-mono ${
-                        isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-100 border-slate-300 text-slate-900"
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSerialNo(`SN-${Math.floor(100000 + Math.random() * 900000)}`)}
-                      className="px-2.5 bg-slate-800 hover:bg-slate-700 text-amber-400 rounded-xl border border-slate-700 text-[10px]"
-                      title="توليد سيريال عشوائي"
-                    >
-                      توليد
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    placeholder="أدخل السيريال الحقيقي للجهاز"
+                    value={serialNo}
+                    onChange={(e) => setSerialNo(e.target.value)}
+                    className={`w-full border rounded-xl p-2.5 text-xs focus:outline-none focus:border-amber-500 font-mono ${
+                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-100 border-slate-300 text-slate-900"
+                    }`}
+                  />
                 </div>
 
                 <div>
@@ -686,3 +676,4 @@ export default function WarrantyTab({ theme = "dark" }: WarrantyTabProps) {
     </div>
   );
 }
+

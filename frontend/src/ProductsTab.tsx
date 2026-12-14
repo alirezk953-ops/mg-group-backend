@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+﻿import React, { useState } from "react";
 import { Plus, Trash2, Edit3, PackageCheck, AlertCircle, Building2, Warehouse, Shield } from "lucide-react";
 import type { Product } from "./types";
 
@@ -7,7 +7,7 @@ interface ProductsTabProps {
   onRefresh: () => void;
 }
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
   const [name, setName] = useState("");
@@ -449,3 +449,4 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
     </div>
   );
 }
+

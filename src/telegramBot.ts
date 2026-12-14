@@ -1,18 +1,106 @@
 import { Telegraf, Markup } from "telegraf";
 import prisma from "./prisma";
+import { isMessagingBotsEnabled } from "./env";
 import { askGeminiWithIntent } from "./geminiService";
 import { OrderService } from "./orderService";
 import { setCustomerHumanHandover, sendWhatsAppTextMessage } from "./whatsappService";
 
+export type TelegramBotStatusState =
+  | "disabled"
+  | "unconfigured"
+  | "connecting"
+  | "connected"
+  | "error"
+  | "stopped";
+
+let telegramState: TelegramBotStatusState = "stopped";
+let telegramConnected = false;
+let telegramLastError: string | null = null;
+
+function sanitizeTelegramError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || "Telegram bot error");
+  return raw.replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[REDACTED]").slice(0, 200);
+}
+
+export function getTelegramStatus() {
+  const enabled = isMessagingBotsEnabled();
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const configured = Boolean(token && token !== "YOUR_TELEGRAM_BOT_TOKEN_HERE");
+  const status: TelegramBotStatusState = !enabled
+    ? "disabled"
+    : !configured
+      ? "unconfigured"
+      : telegramState;
+  return {
+    enabled,
+    configured,
+    isConnected: enabled && configured && telegramConnected,
+    status,
+    ...(telegramLastError ? { error: telegramLastError } : {}),
+  };
+}
+
+export function stopTelegramBot(bot: Telegraf<any> | null, reason = "shutdown"): void {
+  if (!bot) return;
+  try {
+    bot.stop(reason);
+  } catch {
+    // Bot may not have started polling yet if launch failed or is still connecting.
+  } finally {
+    telegramConnected = false;
+    if (telegramState === "connected" || telegramState === "connecting") {
+      telegramState = "stopped";
+    }
+  }
+}
+
 export function initTelegramBot(): Telegraf<any> | null {
+  if (!isMessagingBotsEnabled()) {
+    telegramState = "disabled";
+    telegramConnected = false;
+    telegramLastError = null;
+    return null;
+  }
+
   const token = process.env.TELEGRAM_BOT_TOKEN;
 
   if (!token || token === "YOUR_TELEGRAM_BOT_TOKEN_HERE") {
+    telegramState = "unconfigured";
+    telegramConnected = false;
+    telegramLastError = null;
     console.log("⚠️ لم يتم تعيين TELEGRAM_BOT_TOKEN في ملف .env.");
     return null;
   }
 
   const bot = new Telegraf(token);
+
+  // الأوامر الإدارية مقفولة على chat IDs المصرّح بها في .env. لو القائمة فاضية،
+  // كل الأوامر الإدارية ممنوعة (fail-closed)، لكن طلب العملاء يفضل شغال.
+  const adminChatIds = new Set(
+    String(process.env.ADMIN_TELEGRAM_CHAT_ID || "")
+      .split(/[\s,]+/)
+      .map((value) => Number(value.trim()))
+      .filter((value) => Number.isInteger(value) && value > 0)
+  );
+  const adminCommand = /^\/(profit|stats|showroom|stock|quotations|bot_on|bot_off|reply|reset)\b/i;
+  const adminButtons = new Set([
+    "📊 تقرير الأرباح والمبيعات",
+    "🏢 جرد المعرض والمخزن",
+    "📑 المقايسات المفتوحة",
+  ]);
+  const isAdminChat = (ctx: any) => {
+    const id = Number(ctx?.chat?.id ?? ctx?.from?.id);
+    return adminChatIds.size > 0 && adminChatIds.has(id);
+  };
+
+  bot.use(async (ctx, next) => {
+    const text = String((ctx.message as any)?.text || "").trim();
+    if ((adminCommand.test(text) || adminButtons.has(text)) && !isAdminChat(ctx)) {
+      await ctx.reply("🚫 الأوامر الإدارية متاحة للمدير فقط.");
+      return;
+    }
+    await next();
+  });
 
   // جلسات المستخدمين المؤقتة
   const userSessions = new Map<number, {
@@ -37,14 +125,15 @@ export function initTelegramBot(): Telegraf<any> | null {
       `🏢 *المعرض الرئيسي:* 13 جسر السويس، مصر الجديدة، القاهرة (أمام المترو)\n` +
       `📞 *واتساب ومبيعات الشركة:* +20 12 21584153\n` +
       `🛡️ وكيل وموزع معتمد - ضمان رسمي 12 إلى 36 شهراً\n\n` +
-      `🤖 أنا مساعدك الذكي ولوحة تحكم الإدارة والمبيعات:\n` +
-      `• للأوامر الإدارية: /profit (تقرير الأرباح)، /showroom (جرد المعرض والمخزن)، /quotations (المقايسات)\n` +
-      `• أو استخدم الأزرار السريعة بالأسفل للطلب وتصفح الأجهزة:`;
+      `🤖 أنا مساعدك الذكي لخدمة العملاء والطلبات:\n` +
+      `• استخدم الأزرار السريعة للطلب وتصفح الأجهزة.\n` +
+      (isAdminChat(ctx) ? `• الأوامر الإدارية متاحة لك: /profit، /showroom، /quotations.\n` : ``);
 
     await ctx.reply(welcomeText, Markup.keyboard([
-      ["🛍️ عرض المنتجات", "📦 طلب جديد"],
-      ["📊 تقرير الأرباح والمبيعات", "🏢 جرد المعرض والمخزن"],
-      ["📋 طلباتي السابقة", "📑 المقايسات المفتوحة"]
+      ["🛍️ عرض المنتجات", "📦 طلب جديد", "📋 طلباتي السابقة"],
+      ...(isAdminChat(ctx)
+        ? [["📊 تقرير الأرباح والمبيعات", "🏢 جرد المعرض والمخزن", "📑 المقايسات المفتوحة"]]
+        : [])
     ]).resize());
   });
 
@@ -563,12 +652,32 @@ export function initTelegramBot(): Telegraf<any> | null {
     }
   });
 
-  bot.launch()
-    .then(() => console.log("🤖 تم تشغيل بوت التليجرام بنجاح (مع دعم الـ AI والـ OrderService)!"))
-    .catch((err) => console.error("❌ فشل تشغيل بوت التليجرام:", err.message));
+  telegramState = "connecting";
+  telegramConnected = false;
+  telegramLastError = null;
 
-  process.once("SIGINT", () => bot.stop("SIGINT"));
-  process.once("SIGTERM", () => bot.stop("SIGTERM"));
+  bot
+    .launch({}, () => {
+      telegramState = "connected";
+      telegramConnected = true;
+      telegramLastError = null;
+      console.log("🤖 تم تشغيل بوت التليجرام بنجاح (مع دعم الـ AI والـ OrderService)!");
+    })
+    .then(() => {
+      if (telegramState === "connected") {
+        telegramState = "stopped";
+        telegramConnected = false;
+      }
+    })
+    .catch((err) => {
+      telegramState = "error";
+      telegramConnected = false;
+      telegramLastError = sanitizeTelegramError(err);
+      console.error("❌ فشل تشغيل بوت التليجرام:", telegramLastError);
+    });
+
+  process.once("SIGINT", () => stopTelegramBot(bot, "SIGINT"));
+  process.once("SIGTERM", () => stopTelegramBot(bot, "SIGTERM"));
 
   return bot;
 }

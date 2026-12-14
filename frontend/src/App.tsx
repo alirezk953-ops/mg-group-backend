@@ -1,24 +1,38 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { Order, Product, Staff } from "./types";
 import Sidebar, { type NavTab } from "./Sidebar";
 import TopBar from "./TopBar";
-import DashboardOverview from "./DashboardOverview";
-import OrdersTab from "./OrdersTab";
-import ProductsTab from "./ProductsTab";
-import WhatsAppTab from "./WhatsAppTab";
-import InvoicesTab from "./InvoicesTab";
 import LoginPage from "./LoginPage";
-import ExpensesTab from "./ExpensesTab";
-import CustomersTab from "./CustomersTab";
-import WarrantyTab from "./WarrantyTab";
-import { RepsUnifiedHubPage } from "./b2b/admin/RepsUnifiedHubPage";
+import { Toaster } from "sonner";
 
-import { lazy, Suspense } from "react";
-
-
+const DashboardOverviewLazy = lazy(() => import("./DashboardOverview"));
+const OrdersTabLazy = lazy(() => import("./OrdersTab"));
+const ProductsTabLazy = lazy(() => import("./ProductsTab"));
+const WhatsAppTabLazy = lazy(() => import("./WhatsAppTab"));
+const ExpensesTabLazy = lazy(() => import("./ExpensesTab"));
+const CustomersTabLazy = lazy(() => import("./CustomersTab"));
+const MGCRMLazy = lazy(() => import("./MGCRM"));
+const WarrantyTabLazy = lazy(() => import("./WarrantyTab"));
+const RepRoutePlannerLazy = lazy(() =>
+  import("./b2b/admin/RepRoutePlanner").then((m) => ({ default: m.RepRoutePlanner }))
+);
+const RepFieldOpsPageLazy = lazy(() =>
+  import("./b2b/admin/RepFieldOpsPage").then((m) => ({ default: m.RepFieldOpsPage }))
+);
+const CustodyManagerPageLazy = lazy(() =>
+  import("./b2b/admin/CustodyManagerPage").then((m) => ({ default: m.CustodyManagerPage }))
+);
+const MerchantsZonesPageLazy = lazy(() =>
+  import("./b2b/admin/MerchantsZonesPage").then((m) => ({ default: m.MerchantsZonesPage }))
+);
+const StaffAndRepsHubPageLazy = lazy(() =>
+  import("./b2b/admin/StaffAndRepsHubPage").then((m) => ({ default: m.StaffAndRepsHubPage }))
+);
+const RepsUnifiedHubPageLazy = lazy(() =>
+  import("./b2b/admin/RepsUnifiedHubPage").then((m) => ({ default: m.RepsUnifiedHubPage }))
+);
 const B2BRepAppLazy = lazy(() => import("./b2b/rep/B2BRepApp").then((m) => ({ default: m.B2BRepApp })));
 const DeliveryPortalLazy = lazy(() => import("./DeliveryPortal"));
-import { Toaster } from "sonner";
 
 const API_BASE_URL = "/api";
 
@@ -28,14 +42,23 @@ export default function App() {
   // re-checks the staff account and role in the database.
   const [currentUser, setCurrentUser] = useState<Staff | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [ordersSubTab, setOrdersSubTab] = useState<"orders" | "quotations" | "invoices">(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("tab") === "invoices" ? "invoices" : "orders";
+    } catch {
+      return "orders";
+    }
+  });
+  const [settingsSection, setSettingsSection] = useState<"dynamic_fields" | "rep_app_preview">("dynamic_fields");
 
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     try {
       const legacy: Record<string, NavTab> = {
-        b2b_merchants: "settings",
+        b2b_merchants: "merchants",
         b2b_fields: "settings",
-        custody_manager: "settings",
-        staff: "settings",
+        custody_manager: "custody",
+        staff: "staff",
+        invoices: "orders",
         settings: "settings",
       };
       const p = new URLSearchParams(window.location.search).get("tab") as NavTab;
@@ -247,6 +270,12 @@ export default function App() {
 
   const lowStockCount = products.filter((p) => p.stock <= (p.minStockThreshold || 3)).length;
 
+  const handleSelectTab = (tab: NavTab) => {
+    if (tab === "settings") setSettingsSection("dynamic_fields");
+    if (tab === "orders") setOrdersSubTab("orders");
+    setActiveTab(tab);
+  };
+
   return (
     <div
       className={`min-h-screen flex flex-row transition-colors duration-200 ${
@@ -257,7 +286,7 @@ export default function App() {
       {/* 1. Sidebar الجانبي الفخم */}
       <Sidebar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleSelectTab}
         currentUser={currentUser}
         onLogout={handleLogout}
         isCollapsed={isSidebarCollapsed}
@@ -279,51 +308,90 @@ export default function App() {
           onRefresh={refreshAll}
           loading={loading}
           onMenuClick={() => setMobileMenuOpen(true)}
+          onOpenRepPreview={() => {
+            setSettingsSection("rep_app_preview");
+            setActiveTab("settings");
+          }}
         />
 
         {/* جسم الصفحة الرئيسي بحسب التبويب النشط */}
         <main className="flex-1 p-4 md:p-8 overflow-y-auto max-w-7xl w-full mx-auto">
-          {activeTab === "dashboard" && (
-            <DashboardOverview
-              orders={orders}
-              products={products}
-              currentUser={currentUser}
-              onNavigate={(tab) => setActiveTab(tab)}
-              theme={theme}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="py-16 text-center text-xs font-bold text-slate-400">
+                جارٍ تحميل القسم...
+              </div>
+            }
+          >
+            {activeTab === "dashboard" && (
+              <DashboardOverviewLazy
+                orders={orders}
+                products={products}
+                currentUser={currentUser}
+                onNavigate={(tab) => setActiveTab(tab)}
+                theme={theme}
+              />
+            )}
 
-          {activeTab === "settings" && <RepsUnifiedHubPage currentRole={currentUser.role} />}
+            {activeTab === "orders" && (
+              <OrdersTabLazy
+                orders={orders}
+                products={products}
+                currentUser={currentUser}
+                loading={loading}
+                onRefresh={refreshAll}
+                onToggleStatus={toggleOrderStatus}
+                updatingId={updatingId}
+                theme={theme}
+                initialSubTab={ordersSubTab}
+              />
+            )}
 
-          {activeTab === "orders" && (
-            <OrdersTab
-              orders={orders}
-              products={products}
-              currentUser={currentUser}
-              loading={loading}
-              onRefresh={refreshAll}
-              onToggleStatus={toggleOrderStatus}
-              updatingId={updatingId}
-              theme={theme}
-            />
-          )}
+            {activeTab === "products" && (
+              <ProductsTabLazy products={products} onRefresh={fetchProducts} />
+            )}
 
-          {activeTab === "products" && (
-            <ProductsTab products={products} onRefresh={fetchProducts} />
-          )}
+            {activeTab === "expenses" && <ExpensesTabLazy />}
 
-          {activeTab === "expenses" && <ExpensesTab />}
+            {activeTab === "routes" && <RepRoutePlannerLazy />}
 
-          {activeTab === "warranty" && <WarrantyTab theme={theme} />}
+            {activeTab === "field_ops" && (
+              <div className={isDark ? "rounded-3xl bg-slate-100/95 text-slate-900 p-4 sm:p-6 border border-slate-800 shadow-xl" : ""}>
+                <RepFieldOpsPageLazy />
+              </div>
+            )}
 
-          {activeTab === "customers" && <CustomersTab />}
+            {activeTab === "custody" && (
+              <div className={isDark ? "rounded-3xl bg-slate-100/95 text-slate-900 p-4 sm:p-6 border border-slate-800 shadow-xl" : ""}>
+                <CustodyManagerPageLazy />
+              </div>
+            )}
 
-          {activeTab === "whatsapp" && <WhatsAppTab />}
+            {activeTab === "merchants" && (
+              <div className={isDark ? "rounded-3xl bg-slate-100/95 text-slate-900 p-4 sm:p-6 border border-slate-800 shadow-xl" : ""}>
+                <MerchantsZonesPageLazy />
+              </div>
+            )}
 
-          {activeTab === "invoices" && (
-            <InvoicesTab orders={orders} onRefresh={refreshAll} />
-          )}
+            {activeTab === "staff" && (
+              <StaffAndRepsHubPageLazy currentRole={currentUser.role} theme={theme} />
+            )}
 
+            {activeTab === "warranty" && <WarrantyTabLazy theme={theme} />}
+
+            {activeTab === "customers" && <CustomersTabLazy />}
+
+            {activeTab === "crm" && <MGCRMLazy />}
+
+            {activeTab === "whatsapp" && <WhatsAppTabLazy />}
+
+            {activeTab === "settings" && (
+              <RepsUnifiedHubPageLazy
+                currentRole={currentUser.role}
+                initialSection={settingsSection}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

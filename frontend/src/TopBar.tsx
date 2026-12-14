@@ -1,11 +1,12 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import {
+  Menu,
   Sun,
   Moon,
   Maximize2,
   Minimize2,
   RefreshCw,
-  Truck,
+  Smartphone,
   Activity,
   MessageSquare,
   Sparkles
@@ -18,11 +19,11 @@ interface TopBarProps {
   currentUser: Staff;
   onRefresh: () => void;
   loading: boolean;
-  onToggleDeliveryPreview?: () => void;
-  previewDelivery?: boolean;
+  onMenuClick?: () => void;
+  onOpenRepPreview?: () => void;
 }
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function TopBar({
   theme,
@@ -30,8 +31,8 @@ export default function TopBar({
   currentUser,
   onRefresh,
   loading,
-  onToggleDeliveryPreview,
-  previewDelivery = false,
+  onMenuClick,
+  onOpenRepPreview,
 }: TopBarProps) {
   const isDark = theme === "dark";
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -58,7 +59,7 @@ export default function TopBar({
   useEffect(() => {
     const checkWa = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/whatsapp/status`);
+        const res = await fetch(`${API_BASE_URL}/whatsapp/status`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
         if (res.ok) {
           const data = await res.json();
           setWaConnected(Boolean(data.isConnected));
@@ -90,6 +91,19 @@ export default function TopBar({
     >
       {/* جهة اليمين: عنوان الشركة وهوية المعرض */}
       <div className="flex items-center gap-4">
+        {onMenuClick && (
+          <button
+            onClick={onMenuClick}
+            className={`md:hidden p-2 rounded-xl border transition-all ${
+              isDark
+                ? "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-800"
+                : "bg-slate-100 hover:bg-slate-300 text-slate-800 border-slate-300 shadow-sm"
+            }`}
+            title="القائمة"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
         <div className="flex items-center gap-2">
           <div className={`p-2 rounded-xl border ${
             isDark
@@ -148,23 +162,19 @@ export default function TopBar({
           ⏱️ {currentTime}
         </div>
 
-        {/* زر معاينة بوابة المندوبين (للآدمن) */}
-        {currentUser.role === "ADMIN" && onToggleDeliveryPreview && (
+        {/* زر معاينة تطبيق المندوب (للآدمن) */}
+        {currentUser.role === "ADMIN" && onOpenRepPreview && (
           <button
-            onClick={onToggleDeliveryPreview}
+            onClick={onOpenRepPreview}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-              previewDelivery
-                ? "bg-amber-600 text-white border-amber-500 shadow-md shadow-amber-900/30"
-                : isDark
-                ? "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-800"
-                : "bg-slate-100 hover:bg-slate-300 text-slate-800 border-slate-300"
+              isDark
+                ? "bg-emerald-950/50 hover:bg-emerald-900/50 text-emerald-300 border-emerald-700/50"
+                : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300"
             }`}
-            title="تبديل بوابة مناديب التوصيل"
+            title="معاينة شاشة المندوب على الموبايل (للقراءة فقط)"
           >
-            <Truck className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">
-              {previewDelivery ? "العودة كمدير" : "بوابة المناديب"}
-            </span>
+            <Smartphone className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">معاينة المندوب</span>
           </button>
         )}
 
@@ -211,3 +221,4 @@ export default function TopBar({
     </header>
   );
 }
+

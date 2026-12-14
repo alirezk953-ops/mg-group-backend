@@ -2,10 +2,17 @@ services:
   - type: web
     name: mg-group-backend
     runtime: node
-    plan: free
+    # Persistent disk requires a paid plan (starter or higher) on Render so
+    # WhatsApp sessions and visit photos survive restarts/redeploys.
+    plan: starter
     region: frankfurt
-    buildCommand: pnpm install && pnpm run build && npx prisma generate
-    startCommand: npx prisma db push --accept-data-loss && node dist/index.js
+    numInstances: 1
+    disk:
+      name: mg-group-data
+      mountPath: /var/data
+      sizeGB: 2
+    buildCommand: pnpm install && pnpm run build:all && npx prisma generate
+    startCommand: npx prisma migrate deploy && node dist/index.js
     envVars:
       - key: NODE_VERSION
         value: 20
@@ -13,24 +20,40 @@ services:
         value: production
       - key: PORT
         value: 10000
+      - key: TRUST_PROXY_HOPS
+        value: "1"
       - key: DATABASE_URL
         fromDatabase:
           name: mg-group-db
           property: connectionString
       - key: AUTH_FOLDER
-        value: auth_info_baileys
+        value: /var/data/auth_info_baileys
+      - key: UPLOADS_DIR
+        value: /var/data/uploads
+      - key: ALLOWED_ORIGINS
+        sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
       - key: JWT_SECRET
         sync: false
       - key: ADMIN_TELEGRAM_CHAT_ID
         sync: false
+      - key: FB_PAGE_ACCESS_TOKEN
+        sync: false
+      - key: FB_VERIFY_TOKEN
+        sync: false
+      - key: FB_APP_SECRET
+        sync: false
+      - key: FB_GRAPH_API_VERSION
+        value: v26.0
 
 databases:
   - name: mg-group-db
     plan: free
     region: frankfurt
-    databaseName: mggroup
+    databaseName: mggroup_db
     user: mggroup_user

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+﻿import React, { useState } from "react";
 import { 
   FileText, 
   Trash2, 
@@ -20,7 +20,7 @@ interface InvoicesTabProps {
   onRefresh: () => void;
 }
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function InvoicesTab({ orders, onRefresh }: InvoicesTabProps) {
   const [searchTerm, setSearchTerm] = useState("");
@@ -31,6 +31,49 @@ export default function InvoicesTab({ orders, onRefresh }: InvoicesTabProps) {
   const [editAddress, setEditAddress] = useState("");
   const [editStatus, setEditStatus] = useState("Pending");
   const [saving, setSaving] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+
+  // تحميل الفاتورة كملف PDF حقيقي
+  const handleDownloadInvoice = async (order: Order) => {
+    setDownloadingId(order.id);
+    try {
+      const token = localStorage.getItem("erp_token");
+      const res = await fetch(`${API_BASE_URL}/orders/${order.id}/invoice`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        let msg = `فشل إنشاء الفاتورة (HTTP ${res.status})`;
+        try {
+          const j = await res.json();
+          if (j?.error) msg = j.error;
+        } catch {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      if (blob.size === 0 || !blob.type.includes("pdf")) {
+        throw new Error("الملف المستلم ليس PDF صالحاً");
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `invoice-${order.orderCode.slice(0, 8).toUpperCase()}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Fallback: open in a new tab in case the browser blocks the download.
+      setTimeout(() => {
+        try {
+          window.open(url, "_blank");
+        } catch {}
+      }, 250);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err: any) {
+      console.error("invoice download failed", err);
+      alert("خطأ أثناء تحميل الفاتورة: " + (err?.message || err));
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   // فتح نافذة التعديل
   const openEditModal = (order: Order) => {
@@ -241,16 +284,16 @@ export default function InvoicesTab({ orders, onRefresh }: InvoicesTabProps) {
                     <td className="py-4 px-6 text-center">
                       <div className="flex items-center justify-center gap-2">
                         {/* زر تحميل الـ PDF */}
-                        <a
-                          href={`${API_BASE_URL}/orders/${order.id}/invoice-html`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/30 active:scale-95"
-                          title="عرض الفاتورة العربية الفاخرة وطباعتها PDF"
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadInvoice(order)}
+                          disabled={downloadingId === order.id}
+                          className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-wait text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/30 active:scale-95"
+                          title="تحميل الفاتورة كملف PDF"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>فاتورة عربي PDF</span>
-                        </a>
+                          <span>{downloadingId === order.id ? "جارٍ التحميل..." : "تحميل PDF"}</span>
+                        </button>
 
                         {/* زر التعديل */}
                         <button
@@ -362,3 +405,4 @@ export default function InvoicesTab({ orders, onRefresh }: InvoicesTabProps) {
     </div>
   );
 }
+

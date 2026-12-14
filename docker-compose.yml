@@ -1,0 +1,122 @@
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: mg-postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-mggroup}
+      # No defaults: refuse to boot with a publicly known database password.
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:-mggroup_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-mggroup}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - mg-network
+
+  # Backend API
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mg-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${DB_USER:-mggroup}:${DB_PASSWORD:?DB_PASSWORD must be set}@postgres:5432/${DB_NAME:-mggroup_db}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a unique 32+ character secret}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      ENABLE_MESSAGING_BOTS: ${ENABLE_MESSAGING_BOTS:-true}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
+      UPLOADS_DIR: /app/uploads
+      FB_PAGE_ACCESS_TOKEN: ${FB_PAGE_ACCESS_TOKEN:-}
+      FB_VERIFY_TOKEN: ${FB_VERIFY_TOKEN:-}
+      FB_APP_SECRET: ${FB_APP_SECRET:-}
+      FB_GRAPH_API_VERSION: ${FB_GRAPH_API_VERSION:-v26.0}
+      ADMIN_TELEGRAM_CHAT_ID: ${ADMIN_TELEGRAM_CHAT_ID:-}
+      AUTH_FOLDER: auth_info_baileys
+    volumes:
+      - ./auth_info_baileys:/app/auth_info_baileys
+      - ./uploads:/app/uploads
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - mg-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Frontend (React + Nginx)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: mg-frontend
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - mg-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Nginx Reverse Proxy (Optional - for SSL/advanced routing)
+  nginx:
+    image: nginx:alpine
+    container_name: mg-nginx
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx-prod.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    restart: unless-stopped
+    networks:
+      - mg-network
+    profiles:
+      - with-ssl
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  mg-network:
+    driver: bridge
+

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ClipboardList,
   FileText,
+  Printer,
   Search,
   CheckCircle2,
   Clock,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import type { Order, Product, Staff } from "./types";
 import QuotationsTab from "./QuotationsTab";
+import InvoicesTab from "./InvoicesTab";
 
 interface OrdersTabProps {
   orders: Order[];
@@ -24,6 +26,7 @@ interface OrdersTabProps {
   onToggleStatus: (order: Order) => void;
   updatingId: number | null;
   theme: "dark" | "light";
+  initialSubTab?: "orders" | "quotations" | "invoices";
 }
 
 export default function OrdersTab({
@@ -35,12 +38,17 @@ export default function OrdersTab({
   onToggleStatus,
   updatingId,
   theme,
+  initialSubTab = "orders",
 }: OrdersTabProps) {
   const isDark = theme === "dark";
-  const [subTab, setSubTab] = useState<"orders" | "quotations">("orders");
+  const [subTab, setSubTab] = useState<"orders" | "quotations" | "invoices">(initialSubTab);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState("ALL");
   const [filterType, setFilterType] = useState("ALL");
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   const filteredOrders = orders.filter((order) => {
     const matchesSearch =
@@ -60,10 +68,10 @@ export default function OrdersTab({
   return (
     <div className="space-y-6">
       {/* Sub-Tabs Switcher */}
-      <div className={`flex items-center justify-between border-b pb-3 ${
+      <div className={`flex items-center justify-between flex-wrap gap-3 border-b pb-3 ${
         isDark ? "border-slate-800" : "border-slate-300"
       }`}>
-        <div className={`flex items-center gap-2 p-1 rounded-2xl border ${
+        <div className={`flex flex-wrap items-center gap-1.5 p-1 rounded-2xl border ${
           isDark ? "bg-slate-900/60 border-slate-800" : "bg-slate-200/90 border-slate-300 shadow-sm"
         }`}>
           <button
@@ -87,19 +95,35 @@ export default function OrdersTab({
             }`}
           >
             <FileText className="w-4 h-4" />
-            المقايسات وتجهيز الكافيهات (Quotations)
+            المقايسات وعروض الأسعار
+          </button>
+
+          <button
+            onClick={() => setSubTab("invoices")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              subTab === "invoices"
+                ? "bg-teal-600 text-white shadow-md shadow-teal-600/30"
+                : isDark ? "text-slate-400 hover:text-white" : "text-slate-700 hover:text-slate-950 font-bold"
+            }`}
+          >
+            <Printer className="w-4 h-4" />
+            طباعة الفواتير (PDF)
           </button>
         </div>
 
         <div className={`text-xs hidden sm:block font-medium ${isDark ? "text-slate-400" : "text-slate-600 font-bold"}`}>
           {subTab === "orders"
             ? "تتبع أوردرات المعرض والمخزن والتوصيل"
-            : "محرك عروض الأسعار الرسمية لـ MG Group"}
+            : subTab === "quotations"
+            ? "محرك عروض الأسعار الرسمية لـ MG Group"
+            : "تحميل وطباعة وتعديل الفواتير الرسمية"}
         </div>
       </div>
 
       {subTab === "quotations" ? (
         <QuotationsTab products={products} onOrderCreated={onRefresh} />
+      ) : subTab === "invoices" ? (
+        <InvoicesTab orders={orders} onRefresh={onRefresh} />
       ) : (
         <div className="space-y-4">
           {/* شريط البحث والفلترة */}
@@ -318,7 +342,7 @@ export default function OrdersTab({
                           ) : (
                             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 border border-amber-500/30">
                               <Clock className="w-3.5 h-3.5" />
-                              معلق (Pending)
+                              قيد التنفيذ
                             </span>
                           )}
                         </td>

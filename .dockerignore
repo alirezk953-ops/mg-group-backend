@@ -1,0 +1,75 @@
+# .dockerignore for backend
+
+# Node
+node_modules
+npm-debug.log
+yarn-error.log
+pnpm-error.log
+
+# Git
+.git
+.gitignore
+.gitattributes
+
+# Environment / secrets - never bake these into an image
+.env
+.env.*
+!.env.example
+.secrets
+auth_info_baileys
+uploads
+*.pem
+*.key
+*.p12
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*.swn
+.DS_Store
+*.sublime-workspace
+*.sublime-project
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Build artifacts
+dist
+build
+.next
+*.tgz
+
+# Documentation / reports
+README.md
+CHANGELOG.md
+docs
+Reports
+
+# CI/CD
+.github
+.gitlab-ci.yml
+.circleci
+
+# Database
+.sqlite
+*.db
+postgres_data
+
+# Testing / seeds
+coverage
+.nyc_output
+test
+seed-*.ts
+seed-*.js
+seed.sql
+test-*.ts
+test-*.js
+*.pdf
+
+# Temporary
+tmp
+temp
+*.tmp

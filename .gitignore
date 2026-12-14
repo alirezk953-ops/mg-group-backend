@@ -1,7 +1,20 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
+.secrets/
 *.db
 *.db-journal
 auth_info_baileys/
-prisma/migrations/
+uploads/
+uploads/whatsapp-locations.json
+*.pem
+*.key
+*.p12
+*.log
+
+# Local deployment helpers / logs (must never be published)
+.work/
+seed-admin-now.js
+seed-test-staff.js

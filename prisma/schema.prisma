@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl"]
 }
 
 datasource db {
@@ -7,15 +8,60 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// جدول الموظفين والأدمن (System Staff / RBAC)
+// جدول الموظفين والأدمن والمناديب (System Staff / RBAC & Delivery Management)
 model Staff {
-  id        Int      @id @default(autoincrement())
-  username  String   @unique
-  name      String
-  role      String   @default("EMPLOYEE") // ADMIN أو EMPLOYEE أو DELIVERY
-  pin       String   @default("1234")     // كود PIN سريع للدخول
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                 Int      @id @default(autoincrement())
+  username           String   @unique
+  name               String
+  role               String   @default("EMPLOYEE") // ADMIN أو EMPLOYEE أو DELIVERY
+  // السواقين والمندوبين الميدانيين كلاهما بدور DELIVERY؛ هذا الحقل يفرّقهم.
+  // REP = مندوب ميداني (صفحة المندوب/العهدنة/المعاينة)، DRIVER = سائق فقط.
+  staffType          String   @default("REP") @map("staff_type")
+  // No default: a staff account must never be created with a well-known PIN.
+  // The API hashes this value with bcrypt before storing it.
+  pin                String                        // bcrypt hash of the login PIN
+  phone              String?                       // رقم هاتف الموظف / المندوب
+  deliveryZones      String?                       // مناطق التغطية للمندوب (مثال: مصر الجديدة، مدينة نصر، النزهة)
+  baseSalary         Float    @default(0)          // الراتب الأساسي الشهري الثابت
+    commissionPerOrder Float    @default(0)          // ????? ??????? ?? ?? ????? ????? (?.?)
+  maxCustodyLimit    Float    @default(50000)      // ??? ?????? ?????? ??????? (?.?)
+  allowedGpsRadiusMeters Int  @default(300)        // ???? ?????? ???????? ???????? ??? ??????
+  lastGpsLat         Float?                        // ??? ?? ??? ???? ??? GPS
+  lastGpsLng         Float?                        // ??? ?? ??? ???? ??? GPS
+  lastGpsAccuracy    Float?                        // ??? ??? GPS ????????
+  lastGpsTimestamp   DateTime?                     // ??? ??? ???????? ???
+  assignedGovernorates String?                     // ????????? ??????? (?????? ??????)
+  assignedZones      String?                       // ??????? ??????? (?????? ??????)
+  isActive           Boolean  @default(true)       // نشط / معطّل من الإدارة
+  tokenVersion       Int      @default(0) @map("token_version") // تغيير الصلاحيات يبطل كل التوكنات القديمة
+  assignedOrders     Order[]  @relation("AssignedDelivery")
+  verifiedLocations  User[]   @relation("VerifiedLocations")
+  auditLogs          AuditLog[]
+  repLoads           RepLoad[]       @relation("RepLoads")
+  issuedLoads        RepLoad[]       @relation("IssuedLoads")
+  driverConfirmedLoads RepLoad[]     @relation("DriverConfirmedLoads")
+  custodyLedgers     CustodyLedger[] @relation("RepCustodyLedgers")
+  createdCustodyLogs CustodyLedger[] @relation("CreatedCustodyLedgers")
+  productUnits       ProductUnit[]
+  assignedMerchants  Merchant[]      @relation("AssignedMerchants")
+  createdMerchants   Merchant[]      @relation("CreatedMerchants")
+  visits             Visit[]
+  tripLocationUpdates TripLocation[] @relation("TripLocationActor")
+  repOrders          RepOrder[]      @relation("RepFieldOrders")
+  cashHandovers      CashHandover[]  @relation("RepCashHandovers")
+  reviewedHandovers  CashHandover[]  @relation("ReviewedCashHandovers")
+  attendances        RepAttendance[]
+  repRoutes          RepRoute[]      @relation("RepRoutes")
+  createdRepRoutes   RepRoute[]      @relation("RepRouteCreatedBy")
+  driverTrips        Trip[]          @relation("TripDriver")
+  repTrips           Trip[]          @relation("TripRep")
+  supervisorTrips    Trip[]          @relation("TripSupervisor")
+  createdTrips       Trip[]          @relation("TripCreatedBy")
+  preparedLoadSheets TripLoadingSheet[] @relation("LoadingSheetPreparedBy")
+  checkedLoadSheets  TripLoadingSheet[] @relation("LoadingSheetCheckedBy")
+  approvedLoadSheets TripLoadingSheet[] @relation("LoadingSheetApprovedBy")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 }
 
 // جدول العملاء والتجار ومشاريع التجهيز (Customers & CRM)
@@ -26,11 +72,18 @@ model User {
   address      String
   customerType String           @default("RETAIL") // RETAIL (قطاعي) | WHOLESALE (جملة وتجار) | COMMERCIAL_PROJECT (تجهيز كافيهات وعرائس)
   businessName String?          // اسم المحل أو الكافيه أو المعرض للتاجر
-  orders       Order[]
-  quotations   Quotation[]
-  warranties   WarrantyRecord[]
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
+  orders               Order[]
+  quotations           Quotation[]
+  warranties           WarrantyRecord[]
+  latitude             Float?
+  longitude            Float?
+  locationStatus       String           @default("UNCONFIRMED") // UNCONFIRMED | VERIFIED
+  locationVerifiedAt   DateTime?
+  locationVerifiedById Int?
+  locationVerifiedBy   Staff?           @relation("VerifiedLocations", fields: [locationVerifiedById], references: [id])
+  locationAccuracyM    Float?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
 }
 
 // جدول المنتجات والأجهزة الكهربائية (MG Group Products Catalog)
@@ -46,8 +99,15 @@ model Product {
   warehouseStock     Int             @default(0) // مخزون المخزن المركزي للتخزين والشحن
   minStockThreshold  Int             @default(3) // حد إعادة الطلب للتنبيه
   warrantyMonths     Int             @default(12) // مدة الضمان الرسمية بالأشهر
+  imageUrl           String?                       // رابط أو base64 لصورة المنتج من الموقع
+  isActive           Boolean         @default(true)
+  requiresSerial     Boolean         @default(false) @map("requires_serial")
+  archivedAt         DateTime?
   orderItems         OrderItem[]
   quotationItems     QuotationItem[]
+  productUnits       ProductUnit[]
+  custodyLedgers     CustodyLedger[]
+  tripLoadingItems   TripLoadingItem[]
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
 }
@@ -71,9 +131,12 @@ model Order {
   user              User             @relation(fields: [userId], references: [id])
   orderType         String           @default("RETAIL") // RETAIL | WHOLESALE | COMMERCIAL_PROJECT
   fulfillmentSource String           @default("SHOWROOM") // SHOWROOM (معرض جسر السويس) | WAREHOUSE (المخزن الرئيسي)
+  assignedStaffId   Int?                                  // معرّف المندوب المكلّف بالتوصيل
+  assignedStaff     Staff?           @relation("AssignedDelivery", fields: [assignedStaffId], references: [id])
   total             Float
   profitMargin      Float            @default(0) // هامش الربح الصافي المحقق
   status            String           @default("Pending") // Pending أو Shipping أو Completed
+  orderChannel      String           @default("Dashboard") // WhatsApp | Telegram | Facebook | Website | Dashboard
   items             OrderItem[]
   warranties        WarrantyRecord[]
   createdAt         DateTime         @default(now())
@@ -166,4 +229,465 @@ model CustomerSession {
   lastMessage   String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+}
+
+// جدول سجل التدقيق والمراجعة (General Audit Log for Critical Actions)
+model AuditLog {
+  id            Int      @id @default(autoincrement())
+  action        String
+  entityType    String
+  entityId      Int
+  performedById Int?
+  performedBy   Staff?   @relation(fields: [performedById], references: [id])
+  details       Json
+  createdAt     DateTime @default(now())
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// نظام عهدة وحمولات المندوبين ومكافحة التلاعب (Additive / Isolated Schema)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// تتبع الوحدات الفردية للأصناف السيريالية
+model ProductUnit {
+  id            Int             @id @default(autoincrement())
+  productId     Int             @map("product_id")
+  product       Product         @relation(fields: [productId], references: [id])
+  serialNumber  String          @unique @map("serial_number")
+  status        String          @default("in_stock") // in_stock | pending_custody | with_rep | sold | returned | damaged
+  currentRepId  Int?            @map("current_rep_id")
+  currentRep    Staff?          @relation(fields: [currentRepId], references: [id])
+  currentLoadId Int?            @map("current_load_id")
+  currentLoad   RepLoad?        @relation(fields: [currentLoadId], references: [id])
+  ledgerEntries CustodyLedger[]
+  createdAt     DateTime        @default(now()) @map("created_at")
+
+  @@index([productId, status])
+  @@index([currentRepId, currentLoadId])
+  @@map("product_units")
+}
+
+// حمولة المندوب اليومية / الدورية
+model RepLoad {
+  id                   Int             @id @default(autoincrement())
+  tripId               Int?            @unique @map("trip_id")
+  trip                 Trip?           @relation(fields: [tripId], references: [id])
+  repId                Int             @map("rep_id")
+  rep                  Staff           @relation("RepLoads", fields: [repId], references: [id])
+  loadDate             DateTime        @default(now()) @map("load_date")
+  status               String          @default("open") // pending_approval | open | confirmed | settled
+  totalValue           Float           @default(0) @map("total_value")
+  maxValueLimit        Float?          @map("max_value_limit")
+  issuedById           Int             @map("issued_by")
+  issuedBy             Staff           @relation("IssuedLoads", fields: [issuedById], references: [id])
+  confirmedByRepAt     DateTime?       @map("confirmed_by_rep_at")
+  confirmedByDriverId  Int?            @map("confirmed_by_driver_id")
+  confirmedByDriver    Staff?          @relation("DriverConfirmedLoads", fields: [confirmedByDriverId], references: [id], onDelete: Restrict)
+  confirmedByDriverAt  DateTime?       @map("confirmed_by_driver_at")
+  settledByWarehouseAt DateTime?       @map("settled_by_warehouse_at")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  units                ProductUnit[]
+  ledgerEntries        CustodyLedger[]
+
+  @@index([repId, status])
+  @@map("rep_loads")
+}
+
+// دفتر حركات العهدة (INSERT-only؛ غير قابل للتعديل أو الحذف)
+model CustodyLedger {
+  id              Int          @id @default(autoincrement())
+  loadId          Int          @map("load_id")
+  load            RepLoad      @relation(fields: [loadId], references: [id])
+  repId           Int          @map("rep_id")
+  rep             Staff        @relation("RepCustodyLedgers", fields: [repId], references: [id])
+  productId       Int          @map("product_id")
+  product         Product      @relation(fields: [productId], references: [id])
+  unitId          Int?         @map("unit_id")
+  unit            ProductUnit? @relation(fields: [unitId], references: [id])
+  movementType    String       @map("movement_type") // issue | sale | return | transfer | damaged | adjustment_reversal
+  quantity        Int
+  priceAtIssue    Float?       @map("price_at_issue")
+  executedPrice   Float?       @map("executed_price")
+  priceVariance   Float?       @map("price_variance")
+  gpsLat          Float?       @map("gps_lat")
+  gpsLng          Float?       @map("gps_lng")
+  gpsAccuracy     Float?       @map("gps_accuracy")
+  flags           Json?
+  /// معرّف عملية البيع: كل أصناف فاتورة واحدة تشترك في نفس الرقم
+  saleId          String?      @map("sale_id")
+  serverCreatedAt DateTime     @default(now()) @map("server_created_at") @db.Timestamptz(6)
+  createdById     Int          @map("created_by")
+  createdBy       Staff        @relation("CreatedCustodyLedgers", fields: [createdById], references: [id])
+
+  @@index([loadId, productId])
+  @@index([repId, movementType])
+  @@index([saleId])
+  @@map("custody_ledger")
+}
+
+// سجل رقابي غير قابل للحذف أو التعديل لجميع العمليات الحساسة للعهدة
+model CustodyAuditLog {
+  id              Int      @id @default(autoincrement())
+  actorId         Int      @map("actor_id")
+  actorRole       String   @map("actor_role")
+  action          String
+  entityType      String   @map("entity_type")
+  entityId        Int      @map("entity_id")
+  beforeData      Json?    @map("before_data")
+  afterData       Json?    @map("after_data")
+  serverCreatedAt DateTime @default(now()) @map("server_created_at") @db.Timestamptz(6)
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@map("audit_log")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// مرحلة المندوب الميداني (Field Rep) — المعارض، الزيارات، والحضور
+// كل الأحداث هنا مملوكة للسيرفر: وقت الخادم، إحداثيات، ومعرّف ClientId
+// لمنع تكرار الإرسال عند ضعف الشبكة.
+// ═══════════════════════════════════════════════════════════════════════════
+
+model Zone {
+  id        Int      @id @default(autoincrement())
+  name      String
+  city      String
+  subZones  SubZone[]
+  merchants Merchant[]
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([name, city])
+  @@map("zones")
+}
+
+model SubZone {
+  id        Int        @id @default(autoincrement())
+  name      String
+  zoneId    Int        @map("zone_id")
+  zone      Zone       @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  merchants Merchant[]
+
+  @@unique([zoneId, name])
+  @@map("sub_zones")
+}
+
+model Merchant {
+  id                Int      @id @default(autoincrement())
+  businessName      String   @map("business_name")
+  ownerName         String?  @map("owner_name")
+  phone             String   @unique
+  whatsappPhone     String?  @map("whatsapp_phone")
+  city              String?
+  address           String?
+  latitude          Float?
+  longitude         Float?
+  geofenceRadiusM   Int      @default(100) @map("geofence_radius_m")
+  status            String   @default("LEAD_PENDING_REVIEW") // LEAD_PENDING_REVIEW | ACTIVE | FOLLOW_UP | WHATSAPP_LEAD | CLOSED
+  source            String   @default("MANUAL")              // MANUAL | WHATSAPP
+  notes             String?
+  customFieldValues Json?    @map("custom_field_values")
+  zoneId            Int?     @map("zone_id")
+  zone              Zone?    @relation(fields: [zoneId], references: [id])
+  subZoneId         Int?     @map("sub_zone_id")
+  subZone           SubZone? @relation(fields: [subZoneId], references: [id])
+  assignedRepId     Int?     @map("assigned_rep_id")
+  assignedRep       Staff?   @relation("AssignedMerchants", fields: [assignedRepId], references: [id])
+  createdByRepId    Int?     @map("created_by_rep_id")
+  createdByRep      Staff?   @relation("CreatedMerchants", fields: [createdByRepId], references: [id])
+  visits            Visit[]
+  repOrders         RepOrder[]
+  routeItems        RepRouteItem[]
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([assignedRepId, status])
+  @@index([zoneId, subZoneId])
+  @@index([phone])
+  @@map("merchants")
+}
+
+model Visit {
+  id          Int       @id @default(autoincrement())
+  clientId    String    @unique @map("client_id")
+  merchantId  Int       @map("merchant_id")
+  merchant    Merchant  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  repId       Int       @map("rep_id")
+  rep         Staff     @relation(fields: [repId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  visitDate   String    @map("visit_date") // YYYY-MM-DD حسب وقت السيرفر
+  status      String    @default("COMPLETED") // IN_PROGRESS | COMPLETED | CANCELLED
+  outcome     String
+  notes       String?
+  orderAmount Float?    @map("order_amount")
+  latitude    Float?
+  longitude   Float?
+  accuracyM   Float?    @map("accuracy_m")
+  distanceM   Float?    @map("distance_m")
+  gpsVerified Boolean   @default(false) @map("gps_verified")
+  checkInAt   DateTime? @map("check_in_at") @db.Timestamptz(6)
+  checkInLat  Float?    @map("check_in_lat")
+  checkInLng  Float?    @map("check_in_lng")
+  checkInAccuracyM Float? @map("check_in_accuracy_m")
+  checkOutAt  DateTime? @map("check_out_at") @db.Timestamptz(6)
+  checkOutLat Float?    @map("check_out_lat")
+  checkOutLng Float?    @map("check_out_lng")
+  checkOutAccuracyM Float? @map("check_out_accuracy_m")
+  photoUrl     String?   @map("photo_url")
+  signatureUrl String?   @map("signature_url")
+  nextVisitAt DateTime? @map("next_visit_at")
+  visitedAt   DateTime  @default(now()) @map("visited_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  repOrders   RepOrder[]
+
+  @@index([merchantId, repId, visitDate])
+  @@index([repId, visitDate])
+  @@index([repId, outcome, visitDate])
+  @@index([repId, visitedAt])
+  @@unique([repId, clientId])
+  @@map("visits")
+}
+
+model RepAttendance {
+  id           Int       @id @default(autoincrement())
+  repId        Int       @map("rep_id")
+  rep          Staff     @relation(fields: [repId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  date         String    // YYYY-MM-DD حسب وقت السيرفر
+  startAt      DateTime? @map("start_at") @db.Timestamptz(6)
+  startLat     Float?    @map("start_lat")
+  startLng     Float?    @map("start_lng")
+  startAccuracy Float?   @map("start_accuracy")
+  endAt        DateTime? @map("end_at") @db.Timestamptz(6)
+  endLat       Float?    @map("end_lat")
+  endLng       Float?    @map("end_lng")
+  status       String    @default("ACTIVE")
+
+  @@unique([repId, date])
+  @@map("rep_attendance")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// المرحلة 2A: خط سير يومي مستقل لكل مندوب.
+// كل مندوب له صف واحد لكل يوم (repId + date)، فلا يتعارض خط مندوب مع آخر.
+// ═══════════════════════════════════════════════════════════════════════════
+
+model RepRoute {
+  id          Int       @id @default(autoincrement())
+  repId       Int       @map("rep_id")
+  rep         Staff     @relation("RepRoutes", fields: [repId], references: [id])
+  date        String    // YYYY-MM-DD حسب توقيت القاهرة
+  title       String?
+  status      String    @default("DRAFT") // DRAFT | PUBLISHED | ARCHIVED
+  notes       String?
+  createdById Int       @map("created_by_id")
+  createdBy   Staff     @relation("RepRouteCreatedBy", fields: [createdById], references: [id])
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  items       RepRouteItem[]
+
+  @@unique([repId, date])
+  @@index([repId, status])
+  @@index([date, status])
+  @@map("rep_routes")
+}
+
+model RepRouteItem {
+  id          Int       @id @default(autoincrement())
+  routeId     Int       @map("route_id")
+  route       RepRoute  @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  merchantId  Int       @map("merchant_id")
+  merchant    Merchant  @relation(fields: [merchantId], references: [id])
+  orderIndex  Int       @map("order_index")
+  plannedFrom DateTime? @map("planned_from") @db.Timestamptz(6)
+  plannedTo   DateTime? @map("planned_to") @db.Timestamptz(6)
+  note        String?
+
+  @@unique([routeId, merchantId])
+  @@index([routeId, orderIndex])
+  @@map("rep_route_items")
+}
+
+// أوردرات الميدان: تُكتب من السيرفر فقط، ومرتبطة بزيارة موثّقة ومندوب ومعرض حقيقيين.
+// clientId يمنع تكرار الإرسال عند ضعف الشبكة، والمبلغ لا يُقرأ من الذاكرة المحلية.
+model RepOrder {
+  id          Int       @id @default(autoincrement())
+  clientId    String    @unique @map("client_id")
+  repId       Int       @map("rep_id")
+  rep         Staff     @relation("RepFieldOrders", fields: [repId], references: [id])
+  merchantId  Int       @map("merchant_id")
+  merchant    Merchant  @relation(fields: [merchantId], references: [id])
+  visitId     Int       @map("visit_id")
+  visit       Visit     @relation(fields: [visitId], references: [id])
+  orderDate   String    @map("order_date") // YYYY-MM-DD حسب توقيت القاهرة
+  amount      Float
+  itemsText   String?   @map("items_text")
+  status      String    @default("PENDING") // PENDING | COMPLETED
+  latitude    Float?
+  longitude   Float?
+  accuracyM   Float?    @map("accuracy_m")
+  gpsVerified Boolean   @default(false) @map("gps_verified")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([repId, clientId])
+  @@index([repId, orderDate])
+  @@map("rep_orders")
+}
+
+// إثبات توريد كاش من المندوب للإدارة. يُخصم من الكاش في حوزته فور تسجيله.
+model CashHandover {
+  id           Int       @id @default(autoincrement())
+  repId        Int       @map("rep_id")
+  rep          Staff     @relation("RepCashHandovers", fields: [repId], references: [id])
+  amount       Float
+  method       String    // INSTAPAY | VODAFONE_CASH | TREASURY
+  reference    String
+  status       String    @default("PENDING_REVIEW") // PENDING_REVIEW | APPROVED | REJECTED
+  reviewedById Int?      @map("reviewed_by_id")
+  reviewedBy   Staff?    @relation("ReviewedCashHandovers", fields: [reviewedById], references: [id])
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote   String?   @map("review_note")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([repId, createdAt])
+  @@index([status, createdAt])
+  @@map("cash_handovers")
+}
+
+// حقول بيانات المعارض المخصصة — مخزنة في السيرفر وليس في localStorage.
+model CustomFieldDefinition {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique
+  label       String
+  type        String   // text | number | select | date
+  options     Json?
+  showToRep   Boolean  @default(true) @map("show_to_rep")
+  required    Boolean  @default(false)
+  placeholder String?
+  order       Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("custom_field_definitions")
+}
+
+// مساحة CRM مستقلة عن جداول العملاء والتجار الخاصة بالنظام الأساسي.
+model CrmWorkspace {
+  id        Int      @id @default(1)
+  revision  Int      @default(0)
+  payload   Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("crm_workspace")
+}
+
+// الرحلات التشغيلية: تربط العربية والسواق والمندوب والمشرف في سجل واحد.
+model Vehicle {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique
+  plateNumber String?  @unique @map("plate_number")
+  label       String?
+  status      String   @default("ACTIVE") // ACTIVE | MAINTENANCE | INACTIVE
+  notes       String?
+  trips       Trip[]
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("vehicles")
+}
+
+model Trip {
+  id                Int       @id @default(autoincrement())
+  tripCode          String    @unique @default(uuid()) @map("trip_code")
+  clientId          String?   @unique @map("client_id")
+  tripDate          String    @map("trip_date") // YYYY-MM-DD حسب توقيت القاهرة
+  vehicleId         Int       @map("vehicle_id")
+  vehicle           Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driverId          Int       @map("driver_id")
+  driver            Staff     @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  repId             Int       @map("rep_id")
+  rep               Staff     @relation("TripRep", fields: [repId], references: [id], onDelete: Restrict)
+  supervisorId      Int?      @map("supervisor_id")
+  supervisor        Staff?    @relation("TripSupervisor", fields: [supervisorId], references: [id], onDelete: Restrict)
+  createdById       Int       @map("created_by_id")
+  createdBy         Staff     @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  zone              String?
+  status            String    @default("DRAFT") // DRAFT | LOADING | LOADED | STARTED | PAUSED | COMPLETED | CLOSED
+  startedAt         DateTime? @map("started_at") @db.Timestamptz(6)
+  pausedAt          DateTime? @map("paused_at") @db.Timestamptz(6)
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz(6)
+  closedAt          DateTime? @map("closed_at") @db.Timestamptz(6)
+  lastGpsLat        Float?    @map("last_gps_lat")
+  lastGpsLng        Float?    @map("last_gps_lng")
+  lastGpsAccuracyM  Float?    @map("last_gps_accuracy_m")
+  lastGpsAt         DateTime? @map("last_gps_at") @db.Timestamptz(6)
+  locationUpdates   TripLocation[]
+  notes             String?
+  loadingSheet      TripLoadingSheet?
+  repLoad           RepLoad?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([tripDate, status])
+  @@index([driverId, tripDate, status])
+  @@index([repId, tripDate, status])
+  @@map("trips")
+}
+
+// نقاط تتبع دورية للرحلة؛ clientId يجعل إعادة الإرسال آمنة عند ضعف الشبكة.
+model TripLocation {
+  id          Int      @id @default(autoincrement())
+  clientId    String   @unique @map("client_id")
+  tripId      Int      @map("trip_id")
+  trip        Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  actorId     Int      @map("actor_id")
+  actor       Staff    @relation("TripLocationActor", fields: [actorId], references: [id], onDelete: Restrict)
+  latitude    Float
+  longitude   Float
+  accuracyM   Float    @map("accuracy_m")
+  capturedAt  DateTime @map("captured_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tripId, capturedAt])
+  @@index([actorId, createdAt])
+  @@map("trip_locations")
+}
+
+// ورقة التحميل: لا تصبح معتمدة إلا بعد تجهيزها وعدّها واعتمادها.
+model TripLoadingSheet {
+  id            Int                 @id @default(autoincrement())
+  tripId        Int                 @unique @map("trip_id")
+  trip          Trip                @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  status        String              @default("DRAFT") // DRAFT | COUNTED | APPROVED | REJECTED
+  preparedById  Int?                @map("prepared_by_id")
+  preparedBy    Staff?              @relation("LoadingSheetPreparedBy", fields: [preparedById], references: [id], onDelete: Restrict)
+  preparedAt    DateTime?           @map("prepared_at") @db.Timestamptz(6)
+  checkedById   Int?                @map("checked_by_id")
+  checkedBy     Staff?              @relation("LoadingSheetCheckedBy", fields: [checkedById], references: [id], onDelete: Restrict)
+  checkedAt     DateTime?           @map("checked_at") @db.Timestamptz(6)
+  approvedById  Int?                @map("approved_by_id")
+  approvedBy    Staff?              @relation("LoadingSheetApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  approvedAt    DateTime?           @map("approved_at") @db.Timestamptz(6)
+  notes         String?
+  items         TripLoadingItem[]
+  createdAt     DateTime            @default(now()) @map("created_at")
+  updatedAt     DateTime            @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("trip_loading_sheets")
+}
+
+model TripLoadingItem {
+  id              Int             @id @default(autoincrement())
+  loadingSheetId  Int             @map("loading_sheet_id")
+  loadingSheet    TripLoadingSheet @relation(fields: [loadingSheetId], references: [id], onDelete: Cascade)
+  productId       Int             @map("product_id")
+  product         Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  requestedQty    Int             @map("requested_qty")
+  countedQty      Int?            @map("counted_qty")
+  note            String?
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  @@unique([loadingSheetId, productId])
+  @@index([productId])
+  @@map("trip_loading_items")
 }

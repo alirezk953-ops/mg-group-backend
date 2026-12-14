@@ -8,8 +8,12 @@
   },
   "scripts": {
     "build": "tsc",
+    "build:all": "pnpm --filter frontend build && tsc",
     "start": "node dist/index.js",
-    "dev": "ts-node src/index.ts"
+    "dev": "ts-node --transpile-only src/index.ts",
+    "db:migrate": "prisma migrate deploy",
+    "db:baseline": "prisma migrate resolve --applied 20261115120000_init",
+    "db:status": "prisma migrate status"
   },
   "dependencies": {
     "@google/genai": "^2.30.0",
@@ -19,6 +23,7 @@
     "@types/pdfkit": "^0.17.6",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "bcryptjs": "^3.0.3",
+    "bidi-js": "^1.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import { Users, UserPlus, Shield, Trash2, Edit3, CheckCircle2, AlertCircle } from "lucide-react";
 import type { Staff } from "./types";
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }) {
   const [staffList, setStaffList] = useState<Staff[]>([]);
@@ -17,7 +17,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
 
   const fetchStaff = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/staff`);
+      const res = await fetch(`${API_BASE_URL}/staff`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
       if (res.ok) {
         const data = await res.json();
         setStaffList(data);
@@ -40,6 +40,17 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
       return;
     }
 
+    const cleanPin = pin.trim();
+    if (!editingId && (cleanPin.length < 4 || cleanPin.length > 128)) {
+      setMsg({ text: "رمز الدخول مطلوب ويجب أن يكون 4 أحرف على الأقل", type: "error" });
+      return;
+    }
+    // عند التعديل: ترك PIN فارغاً يعني الإبقاء على الرمز الحالي، وليس تصفيره.
+    if (editingId && cleanPin && (cleanPin.length < 4 || cleanPin.length > 128)) {
+      setMsg({ text: "رمز الدخول الجديد يجب أن يكون 4 أحرف على الأقل", type: "error" });
+      return;
+    }
+
     setSubmitting(true);
     setMsg(null);
 
@@ -54,7 +65,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
           username: username.trim(),
           name: name.trim(),
           role,
-          pin: pin.trim() || "1234",
+          ...(cleanPin ? { pin: cleanPin } : {}),
         }),
       });
 
@@ -120,7 +131,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
         <div className="bg-slate-900/60 border border-slate-800 p-6 rounded-2xl backdrop-blur-md shadow-xl">
           <h2 className="text-base font-bold text-slate-100 flex items-center gap-2 mb-4">
             <UserPlus className="w-5 h-5 text-indigo-400" />
-            {editingId ? "تعديل بيانات وصلاحيات الموظف" : "إضافة موظف جديد وتحديد صلاحياته (RBAC)"}
+            {editingId ? "تعديل بيانات وصلاحيات الموظف" : "إضافة موظف جديد وتحديد صلاحياته"}
           </h2>
 
           {msg && (
@@ -138,7 +149,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
 
           <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">اسم المستخدم (Username)</label>
+              <label className="block text-xs font-medium text-slate-400 mb-1">اسم المستخدم للدخول</label>
               <input
                 type="text"
                 placeholder="مثال: ahmed_orders"
@@ -161,24 +172,24 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">مستوى الصلاحية (Role)</label>
+              <label className="block text-xs font-medium text-slate-400 mb-1">مستوى الصلاحية</label>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as Staff["role"])}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500 font-semibold"
               >
-                <option value="ADMIN">مدير عام (Admin - كامل الصلاحيات)</option>
-                <option value="SUPPORT">خدمة عملاء ودعم بشري (Support / Live Chat)</option>
-                <option value="EMPLOYEE">موظف مبيعات وطلبات (Employee)</option>
-                <option value="DELIVERY">مسؤول شحن وتوصيل (Delivery Courier)</option>
+                <option value="ADMIN">مدير عام (كامل الصلاحيات)</option>
+                <option value="SUPPORT">خدمة عملاء ودعم بشري</option>
+                <option value="EMPLOYEE">موظف مبيعات وطلبات</option>
+                <option value="DELIVERY">مندوب ميداني / مسؤول شحن وتوصيل</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">رمز الدخول (PIN Code)</label>
+              <label className="block text-xs font-medium text-slate-400 mb-1">رمز الدخول (PIN)</label>
               <input
                 type="text"
-                placeholder="افتراضي: 1234"
+                placeholder={editingId ? "اتركه فارغاً لعدم التغيير" : "4 أحرف على الأقل"}
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500 text-left font-mono"
@@ -307,3 +318,4 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
     </div>
   );
 }
+

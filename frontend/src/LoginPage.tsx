@@ -6,7 +6,7 @@ interface LoginPageProps {
   onLoginSuccess: (user: Staff, token: string) => void;
 }
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const [username, setUsername] = useState("");
@@ -94,6 +94,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               <User className="w-4 h-4 text-slate-500 absolute right-3.5 top-3.5" />
               <input
                 type="text"
+                autoComplete="username"
                 placeholder="مثال: admin"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -110,6 +111,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               <KeyRound className="w-4 h-4 text-slate-500 absolute right-3.5 top-3.5" />
               <input
                 type="password"
+                autoComplete="current-password"
                 placeholder="••••"
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
@@ -134,33 +136,19 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
           </button>
         </form>
 
-        {/* حسابات تجريبية سريعة بنقرة واحدة */}
-        <div className="pt-4 border-t border-slate-800/80 space-y-2">
+        {/* حسابات تجريبية للتطوير فقط — لا تظهر في الإنتاج */}
+        {import.meta.env.DEV && <div className="pt-4 border-t border-slate-800/80 space-y-2">
           <span className="text-[11px] text-slate-500 block text-center">أو اختر حساباً تجريبياً للدخول بنقرة واحدة:</span>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
               onClick={() => quickLogin("admin", "1234")}
               className="p-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-center text-xs font-semibold text-indigo-400 transition-colors"
             >
-              👑 المدير (Admin)
-            </button>
-            <button
-              type="button"
-              onClick={() => quickLogin("employee", "5678")}
-              className="p-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-center text-xs font-semibold text-emerald-400 transition-colors"
-            >
-              💼 الموظف
-            </button>
-            <button
-              type="button"
-              onClick={() => quickLogin("delivery", "0000")}
-              className="p-2 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-center text-xs font-semibold text-blue-400 transition-colors"
-            >
-              🛵 الدليفري
+              👑 المدير (admin / 1234)
             </button>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

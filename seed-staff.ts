@@ -1,40 +1,62 @@
+import bcrypt from "bcryptjs";
 import prisma from "./src/prisma";
 
+/**
+ * Development seed.
+ *
+ * SECURITY:
+ * - PINs are hashed with bcrypt before storage (never plaintext).
+ * - Production seeding requires explicit SEED_*_PIN environment variables so
+ *   that well-known demo credentials (1234/5678/0000) can never be created.
+ */
+function resolvePin(envName: string, devFallback: string): string {
+  const provided = process.env[envName]?.trim();
+  if (provided && provided.length >= 4) return provided;
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`${envName} must be set to a strong PIN before seeding production.`);
+  }
+  return devFallback;
+}
+
 async function main() {
-  await prisma.staff.upsert({
-    where: { username: "admin" },
-    update: {},
-    create: {
+  const staff = [
+    {
       username: "admin",
       name: "المدير العام (Admin)",
       role: "ADMIN",
-      pin: "1234",
+      pin: resolvePin("SEED_ADMIN_PIN", "1234"),
     },
-  });
-
-  await prisma.staff.upsert({
-    where: { username: "employee" },
-    update: {},
-    create: {
+    {
       username: "employee",
-      name: "سارة محمود (موظف طلبات)",
+      name: "سالي محمد (موظفة مبيعات)",
       role: "EMPLOYEE",
-      pin: "5678",
+      pin: resolvePin("SEED_EMPLOYEE_PIN", "5678"),
     },
-  });
-
-  await prisma.staff.upsert({
-    where: { username: "delivery" },
-    update: {},
-    create: {
+    {
       username: "delivery",
-      name: "كابتن طارق (مسؤول الشحن)",
+      name: "طارق فؤاد (مندوب توصيل)",
       role: "DELIVERY",
-      pin: "0000",
+      staffType: "DRIVER",
+      pin: resolvePin("SEED_DELIVERY_PIN", "0000"),
     },
-  });
+  ];
 
-  console.log("✅ تم إعداد مستخدمي النظام والصلاحيات الافتراضية بنجاح!");
+  for (const member of staff) {
+    await prisma.staff.upsert({
+      where: { username: member.username },
+      update: {},
+      create: {
+        username: member.username,
+        name: member.name,
+        role: member.role,
+        staffType: (member as any).staffType || "REP",
+        pin: await bcrypt.hash(member.pin, 12),
+      },
+    });
+  }
+
+  console.log("✅ تم إنشاء حسابات الموظفين والمدير (بكلمات مرور مشفرة bcrypt).");
 }
 
 main().catch(console.error).finally(() => prisma.$disconnect());

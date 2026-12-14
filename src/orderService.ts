@@ -16,7 +16,7 @@ export interface CreateOrderParams {
   items: OrderItemInput[];
   customerType?: "RETAIL" | "WHOLESALE" | "COMMERCIAL_PROJECT";
   fulfillmentSource?: "SHOWROOM" | "WAREHOUSE";
-  source?: "WhatsApp" | "Telegram" | "Dashboard"; // مصدر الأوردر للتنبيهات
+  source?: "WhatsApp" | "Telegram" | "Dashboard"; orderChannel?: any; // مصدر الأوردر للتنبيهات
 }
 
 export class OrderService {
@@ -82,6 +82,7 @@ export class OrderService {
       if (product.stock < it.quantity) {
         throw new Error(`المخزون غير كافٍ للمنتج: ${product.name} (المتاح إجمالاً: ${product.stock})`);
       }
+      // الفحص هنا للرسالة فقط؛ الحسم الحقيقي داخل الـ transaction بالأسفل.
 
       // تحديد سعر البيع: جملة أم قطاعي
       let appliedPrice = it.unitPrice;
@@ -135,10 +136,17 @@ export class OrderService {
           updateData.warehouseStock = { decrement: it.quantity };
         }
 
-        const updatedProd = await tx.product.update({
-          where: { id: it.productId },
+        // تحديث ذري: لو كمية تانية حصلت بين الفحص والحسم، الصف هيقع
+        // والـ transaction كله يتراجع — بدل بيع كمية غير موجودة.
+        const claimed = await tx.product.updateMany({
+          where: { id: it.productId, stock: { gte: it.quantity } },
           data: updateData,
         });
+        if (claimed.count === 0) {
+          throw new Error(`المخزون تغير أثناء إنشاء الطلب للمنتج رقم ${it.productId} — حاول مرة أخرى`);
+        }
+
+        const updatedProd = await tx.product.findUniqueOrThrow({ where: { id: it.productId } });
 
         if (updatedProd.stock <= updatedProd.minStockThreshold) {
           triggeredAlerts.push({
@@ -287,9 +295,23 @@ export class OrderService {
   /**
    * تعديل بيانات العميل أو حالة الطلب
    */
+    static async assignDeliveryStaff(orderId: number, staffId: number | null) {
+    return prisma.order.update({
+      where: { id: orderId },
+      data: { assignedStaffId: staffId },
+    });
+  }
+
   static async updateOrderDetails(
     orderId: number,
-    data: { name?: string; phone?: string; address?: string; status?: string; orderType?: string }
+    data: {
+      name?: string;
+      phone?: string;
+      address?: string;
+      status?: string;
+      orderType?: string;
+      fulfillmentSource?: "SHOWROOM" | "WAREHOUSE";
+    }
   ) {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
@@ -313,12 +335,13 @@ export class OrderService {
         });
       }
 
-      if (data.status || data.orderType) {
+      if (data.status || data.orderType || data.fulfillmentSource) {
         await tx.order.update({
           where: { id: orderId },
           data: {
             ...(data.status && { status: data.status }),
             ...(data.orderType && { orderType: data.orderType }),
+            ...(data.fulfillmentSource && { fulfillmentSource: data.fulfillmentSource }),
           },
         });
       }

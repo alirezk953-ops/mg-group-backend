@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import {
   Phone,
   MapPin,
@@ -22,9 +22,10 @@ interface DeliveryPortalProps {
   onRefresh: () => void;
   onLogout: () => void;
   onBackToAdmin?: () => void;
+  backLabel?: string;
 }
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function DeliveryPortal({
   currentUser,
@@ -32,6 +33,7 @@ export default function DeliveryPortal({
   onRefresh,
   onLogout,
   onBackToAdmin,
+  backLabel = "لوحة الإدارة",
 }: DeliveryPortalProps) {
   const [activeFilter, setActiveFilter] = useState<"pending" | "completed">("pending");
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
@@ -89,12 +91,13 @@ export default function DeliveryPortal({
         }),
       });
 
+      const data = await res.json().catch(() => ({} as { message?: string; error?: string }));
       if (res.ok) {
-        alert("✅ تم إرسال تقرير التعذر للإدارة بنجاح");
+        alert(data.message || "✅ تم إرسال تقرير التعذر للإدارة بنجاح");
         setDelayModalOrder(null);
         setDelayNote("");
       } else {
-        alert("فشل إرسال التقرير");
+        alert(data.error || "فشل إرسال التقرير");
       }
     } catch (err: any) {
       alert("خطأ: " + err.message);
@@ -135,9 +138,9 @@ export default function DeliveryPortal({
               <button
                 onClick={onBackToAdmin}
                 className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition-colors flex items-center gap-1"
-                title="الرجوع للوحة التحكم الرئيسية"
+                title={backLabel}
               >
-                لوحة الإدارة
+                {backLabel}
               </button>
             )}
             <button
@@ -408,3 +411,4 @@ export default function DeliveryPortal({
     </div>
   );
 }
+

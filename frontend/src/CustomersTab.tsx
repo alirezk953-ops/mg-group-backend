@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { 
   Users, 
   Crown, 
@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import type { CustomerRecord } from "./types";
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 export default function CustomersTab() {
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
@@ -19,7 +19,7 @@ export default function CustomersTab() {
   const fetchCustomers = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`${API_BASE_URL}/customers`);
+      const res = await fetch(`${API_BASE_URL}/customers`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
       if (res.ok) {
         const data = await res.json();
         setCustomers(data);
@@ -81,7 +81,7 @@ export default function CustomersTab() {
 
         <div className="bg-slate-900/60 border border-emerald-900/40 p-5 rounded-2xl backdrop-blur-md">
           <div className="flex items-center justify-between">
-            <span className="text-emerald-400 text-xs font-semibold">إجمالي القيمة التراكمية (LTV)</span>
+            <span className="text-emerald-400 text-xs font-semibold">إجمالي مشتريات العملاء</span>
             <div className="p-2.5 bg-emerald-500/10 text-emerald-400 rounded-xl">
               <Award className="w-5 h-5" />
             </div>
@@ -122,7 +122,7 @@ export default function CustomersTab() {
         <div className="p-4 border-b border-slate-800/80 flex items-center justify-between">
           <h3 className="font-bold text-slate-100 text-sm flex items-center gap-2">
             <Users className="w-4 h-4 text-indigo-400" />
-            سجل وتاريخ العملاء (Customer Lifetime Value)
+            سجل وتاريخ مشتريات العملاء
           </h3>
           <span className="text-xs bg-indigo-500/10 text-indigo-400 px-3 py-1 rounded-md font-mono font-semibold">
             {filtered.length} عميل
@@ -215,3 +215,4 @@ export default function CustomersTab() {
     </div>
   );
 }
+

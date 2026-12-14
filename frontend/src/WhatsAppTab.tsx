@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { 
   MessageSquare, 
@@ -15,7 +15,7 @@ import {
   Bot
 } from "lucide-react";
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 interface SessionRecord {
   id: number;
@@ -43,7 +43,7 @@ export default function WhatsAppTab() {
 
   const fetchStatus = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/whatsapp/status`);
+      const res = await fetch(`${API_BASE_URL}/whatsapp/status`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
       if (res.ok) {
         const data = await res.json();
         setStatus(data);
@@ -60,7 +60,7 @@ export default function WhatsAppTab() {
 
   const fetchHandoverSessions = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/handover`);
+      const res = await fetch(`${API_BASE_URL}/handover`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
       if (res.ok) {
         const data = await res.json();
         setSessions(data);
@@ -402,3 +402,4 @@ export default function WhatsAppTab() {
     </div>
   );
 }
+

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import { 
   DollarSign, 
   TrendingDown, 
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { Expense, CashDrawerSummary } from "./types";
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 const EXPENSE_CATEGORIES = [
   "شحن وتوصيل",
@@ -41,8 +41,8 @@ export default function ExpensesTab() {
     try {
       setLoading(true);
       const [sumRes, expRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/cash-drawer`),
-        fetch(`${API_BASE_URL}/expenses`),
+        fetch(`${API_BASE_URL}/cash-drawer`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} }),
+        fetch(`${API_BASE_URL}/expenses`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} }),
       ]);
 
       if (sumRes.ok) {
@@ -355,3 +355,4 @@ export default function ExpensesTab() {
     </div>
   );
 }
+

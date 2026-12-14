@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import {
   FileText,
   Plus,
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { Quotation, Product } from "./types";
 
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = "/api";
 
 interface QuotationsTabProps {
   products: Product[];
@@ -42,7 +42,7 @@ export default function QuotationsTab({ products, onOrderCreated }: QuotationsTa
   const fetchQuotations = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/quotations`);
+      const res = await fetch(`${API_BASE_URL}/quotations`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
       if (res.ok) {
         const data = await res.json();
         setQuotations(data);
@@ -585,3 +585,4 @@ export default function QuotationsTab({ products, onOrderCreated }: QuotationsTa
     </div>
   );
 }
+

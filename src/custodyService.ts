@@ -14,6 +14,7 @@ export interface IssueLoadItemInput {
 }
 
 export interface IssueLoadInput {
+  tripId?: number | null;
   repId: number;
   maxValueLimit?: number | null;
   items: IssueLoadItemInput[];
@@ -84,6 +85,24 @@ export const CustodyService = {
     }
 
     return prisma.$transaction(async (tx: any) => {
+      if (input.tripId !== undefined && input.tripId !== null) {
+        if (!Number.isInteger(Number(input.tripId)) || Number(input.tripId) <= 0) {
+          throw new Error("معرف الرحلة غير صالح");
+        }
+        const existingTripLoad = await tx.repLoad.findUnique({ where: { tripId: Number(input.tripId) } });
+        if (existingTripLoad) return existingTripLoad;
+        const trips: any[] = await tx.$queryRaw`
+          SELECT * FROM "trips" WHERE "id" = ${Number(input.tripId)} FOR UPDATE
+        `;
+        const trip = trips[0];
+        if (!trip) throw new Error("الرحلة المحددة غير موجودة");
+        if (trip.rep_id !== input.repId) throw new Error("الحمولة لا تخص مندوب الرحلة");
+        if (trip.status !== "LOADED") throw new Error("لا يمكن صرف الحمولة قبل اعتماد التحميل");
+        const sheets: any[] = await tx.$queryRaw`
+          SELECT "status" FROM "trip_loading_sheets" WHERE "trip_id" = ${Number(input.tripId)}
+        `;
+        if (sheets[0]?.status !== "APPROVED") throw new Error("ورقة تحميل الرحلة غير معتمدة");
+      }
       // التحقق من وجود المندوب
       const rep = await tx.staff.findUnique({ where: { id: input.repId } });
       if (!rep) throw new Error("المندوب المحدد غير موجود");
@@ -169,6 +188,7 @@ export const CustodyService = {
       // إنشاء الحمولة
       const load = await tx.repLoad.create({
         data: {
+          ...(input.tripId !== undefined && input.tripId !== null ? { tripId: Number(input.tripId) } : {}),
           repId: input.repId,
           status: initialStatus,
           totalValue,
@@ -330,17 +350,75 @@ export const CustodyService = {
     });
   },
 
+  /** تأكيد استلام السواق للحمولة المسندة إلى نفس الرحلة. */
+  async confirmLoadByDriver(loadId: number, driverId: number, actor: CustodyActor) {
+    return prisma.$transaction(async (tx: any) => {
+      const loads: any[] = await tx.$queryRaw`
+        SELECT * FROM "rep_loads" WHERE "id" = ${loadId} FOR UPDATE
+      `;
+      const load = loads[0];
+      if (!load) throw new Error("الحمولة غير موجودة");
+      if (!load.trip_id) throw new Error("هذه الحمولة غير مرتبطة برحلة");
+      const trips: any[] = await tx.$queryRaw`
+        SELECT * FROM "trips" WHERE "id" = ${load.trip_id} FOR UPDATE
+      `;
+      const trip = trips[0];
+      if (!trip) throw new Error("رحلة الحمولة غير موجودة");
+      if (trip.driver_id !== driverId && actor.role !== "ADMIN" && actor.role !== "SUPERVISOR") {
+        throw new Error("هذه الحمولة ليست مسندة إلى رحلتك");
+      }
+      if (!["open", "confirmed"].includes(load.status)) {
+        throw new Error(`لا يمكن تأكيد حمولة بحالة (${load.status})`);
+      }
+      if (load.confirmed_by_driver_at) return load;
+
+      const now = new Date();
+      const updated = await tx.repLoad.update({
+        where: { id: loadId },
+        data: { confirmedByDriverId: driverId, confirmedByDriverAt: now },
+      });
+      await tx.custodyAuditLog.create({
+        data: {
+          actorId: actor.id,
+          actorRole: actor.role,
+          action: "LOAD_CONFIRMED_BY_DRIVER",
+          entityType: "rep_loads",
+          entityId: loadId,
+          beforeData: { confirmedByDriverAt: load.confirmed_by_driver_at },
+          afterData: { confirmedByDriverId: driverId, confirmedByDriverAt: now.toISOString() },
+        },
+      });
+      return updated;
+    });
+  },
+
   /**
    * 4. قراءة عهدة المندوب الحالية (الحمولات المؤكدة المفتوحة فقط + الحمولات المعلقة للاستلام)
    *    - لا يُرجع سعر التكلفة (costPrice)
    *    - يحسب الرصيد المتبقي ديناميكياً من custody_ledger
    */
   async getRepMyCustody(repId: number) {
-    const [repConfig, handoverAgg] = await Promise.all([
+    const [repConfig, allSalesRows, approvedHandoverAgg, pendingHandoverAgg] = await Promise.all([
       prisma.staff.findUnique({ where: { id: repId }, select: { maxCustodyLimit: true } }),
-      prisma.cashHandover.aggregate({ where: { repId }, _sum: { amount: true } }),
+      prisma.custodyLedger.findMany({
+        where: { repId, movementType: "sale" },
+        select: { quantity: true, executedPrice: true, priceAtIssue: true },
+      }),
+      prisma.cashHandover.aggregate({
+        where: { repId, status: "APPROVED" },
+        _sum: { amount: true },
+      }),
+      prisma.cashHandover.aggregate({
+        where: { repId, status: "PENDING_REVIEW" },
+        _sum: { amount: true },
+      }),
     ]);
-    const handedOver = Number(handoverAgg._sum.amount || 0);
+    const allTimeSalesCash = allSalesRows.reduce(
+      (sum, row) => sum + row.quantity * Number(row.executedPrice ?? row.priceAtIssue ?? 0),
+      0
+    );
+    const handedOver = Number(approvedHandoverAgg._sum.amount || 0);
+    const pendingHandoverAmount = Number(pendingHandoverAgg._sum.amount || 0);
 
     // حمولات بانتظار تأكيد المندوب (open)
     const pendingConfirmLoads = await prisma.repLoad.findMany({
@@ -513,7 +591,8 @@ export const CustodyService = {
       summary: {
         totalIssuedValue,
         totalSalesCash,
-        cashInHand: Math.max(0, totalSalesCash - handedOver),
+        cashInHand: Math.max(0, allTimeSalesCash - handedOver),
+        pendingHandoverAmount,
         maxCashLimit: Number(repConfig?.maxCustodyLimit ?? 0),
         totalSoldCount,
         totalReturnedCount,
@@ -927,7 +1006,7 @@ async function recordMovementInTx(tx: any, input: RepMovementInput, repId: numbe
         where: { repId, movementType: "sale" },
         select: { quantity: true, executedPrice: true, priceAtIssue: true },
       }),
-      tx.cashHandover.aggregate({ where: { repId }, _sum: { amount: true } }),
+      tx.cashHandover.aggregate({ where: { repId, status: "APPROVED" }, _sum: { amount: true } }),
     ]);
     const cashInHand = Math.max(
       0,
