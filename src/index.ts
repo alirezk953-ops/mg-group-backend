@@ -26,13 +26,13 @@ async function gracefulShutdown(exitCode: number): Promise<void> {
 }
 
 process.on("uncaughtException", (err) => {
-  console.error("🚨 Uncaught Exception:", err);
+  console.error("Uncaught Exception:", err);
   void gracefulShutdown(1);
 });
 
 process.on("unhandledRejection", (reason) => {
-  console.error("🚨 Unhandled Rejection:", reason);
-  void gracefulShutdown(1);
+  // لا نُسقط العملية بسبب رفض Promise غير محتوى؛ نُسجّله ونترك طلبات HTTP تفشل بشكل طبيعي.
+  console.error("Unhandled Rejection (contained):", reason);
 });
 import rateLimit from "express-rate-limit";
 import prisma from "./prisma";

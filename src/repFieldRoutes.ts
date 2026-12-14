@@ -15,6 +15,10 @@ import { resolveServedAreaFromCoords, resolveServedAreaFromText } from "./servic
  */
 
 const router = Router();
+
+const ah = (fn: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<any>) =>
+  (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    Promise.resolve(fn(req, res, next)).catch(next);
 router.use(authMiddleware, requireRole(["DELIVERY", "ADMIN"]));
 // السائقون (DRIVER) لا يستخدمون صفحة المندوب الميداني — نمنع وصولهم مبكراً.
 router.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -279,11 +283,11 @@ function denyInactive(res: Response) {
 }
 
 /** هوية المندوب وإعداداته من قاعدة البيانات وليس من JWT أو localStorage. */
-router.get("/me", async (req: AuthenticatedRequest, res: Response) => {
+router.get("/me", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
   return res.json(serializeRepIdentity(rep));
-});
+}));
 
 /**
  * self-service: المندوب يغيّر اسمه / رمز الدخول (PIN) / телефон himself.
@@ -351,7 +355,7 @@ router.put(
 );
 
 /** بداية اليوم: مرة واحدة لكل يوم، وID ثابت للطلبات المتكررة. */
-router.post("/attendance/start", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/attendance/start", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -372,9 +376,9 @@ router.post("/attendance/start", async (req: AuthenticatedRequest, res: Response
     ? await prisma.repAttendance.update({ where: { repId_date: { repId: rep.id, date } }, data })
     : await prisma.repAttendance.create({ data: { repId: rep.id, date, ...data } });
   return res.json(attendance);
-});
+}));
 
-router.post("/attendance/end", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/attendance/end", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -398,7 +402,7 @@ router.post("/attendance/end", async (req: AuthenticatedRequest, res: Response) 
     },
   });
   return res.json(updated);
-});
+}));
 
 /** شاشة "يومي": أرقام حقيقية من السيرفر. تُستخدم أيضاً في معاينة الأدمن. */
 export async function buildRepTodaySnapshot(rep: RepConfig) {
@@ -501,13 +505,13 @@ export async function buildRepTodaySnapshot(rep: RepConfig) {
   };
 }
 
-router.get("/today", async (req: AuthenticatedRequest, res: Response) => {
+router.get("/today", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
   return res.json(await buildRepTodaySnapshot(rep));
-});
+}));
 
-router.get("/merchants", async (req: AuthenticatedRequest, res: Response) => {
+router.get("/merchants", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -547,7 +551,7 @@ router.get("/merchants", async (req: AuthenticatedRequest, res: Response) => {
     .map((m) => serializeMerchant(m, orderCounts.get(m.id) || 0));
 
   return res.json({ merchants, zones: Array.from(new Set(merchants.map((m) => m.zoneName).filter(Boolean))) });
-});
+}));
 
 /** مناطق المعارض من الداتابيز — مش من localStorage بتاع جهاز المندوب. */
 router.get("/zones", async (_req: AuthenticatedRequest, res: Response) => {
@@ -566,7 +570,7 @@ router.get("/zones", async (_req: AuthenticatedRequest, res: Response) => {
 });
 
 /** معرض جديد من المندوب يبقى Lead لحد مراجعة الإدارة. */
-router.post("/merchants", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/merchants", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -637,7 +641,7 @@ router.post("/merchants", async (req: AuthenticatedRequest, res: Response) => {
     }
     throw error;
   }
-});
+}));
 
 /** تحويل لوكيشنات واتساب إلى Leads في الداتابيز (مشتركة بين المندوب والإدارة). */
 export async function syncWhatsappLocationsToDb(createdByRepId: number | null = null) {
@@ -738,11 +742,11 @@ export async function syncWhatsappLocationsToDb(createdByRepId: number | null = 
 }
 
 /** تحويل لوكيشنات واتساب إلى Leads في الداتابيز (بدل localStorage في المتصفح). */
-router.post("/merchants/sync-whatsapp", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/merchants/sync-whatsapp", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
   return res.json(await syncWhatsappLocationsToDb(rep.id));
-});
+}));
 
 function visitDistanceLimit(merchant: any, rep: RepConfig): number {
   const configured = Number(merchant.geofenceRadiusM);
@@ -755,7 +759,7 @@ function checkMerchantDistance(merchant: any, fix: GpsFix, rep: RepConfig) {
   return { distance, limit: visitDistanceLimit(merchant, rep) };
 }
 
-router.post("/visits/check-in", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/visits/check-in", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
   const clientId = String(req.body?.clientId || "").trim();
@@ -791,9 +795,9 @@ router.post("/visits/check-in", async (req: AuthenticatedRequest, res: Response)
     if (error instanceof Error && error.message.includes("زيارة لهذا المعرض")) return res.status(409).json({ error: error.message });
     throw error;
   }
-});
+}));
 
-router.post("/visits/check-out", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/visits/check-out", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
   const clientId = String(req.body?.clientId || "").trim();
@@ -836,10 +840,10 @@ router.post("/visits/check-out", async (req: AuthenticatedRequest, res: Response
     }
     throw error;
   }
-});
+}));
 
 /** تسجيل زيارة: فحص نطاق + منع تكرار + وقت وإحداثيات من السيرفر. */
-router.post("/visits", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/visits", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -937,10 +941,10 @@ router.post("/visits", async (req: AuthenticatedRequest, res: Response) => {
     }
     throw error;
   }
-});
+}));
 
 /** سجل سريع للعميل: آخر زيارات وأوردرات هذا المندوب فقط، دون كشف بيانات مندوبين آخرين. */
-router.get("/merchant-history/:merchantId", async (req: AuthenticatedRequest, res: Response) => {
+router.get("/merchant-history/:merchantId", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -993,10 +997,10 @@ router.get("/merchant-history/:merchantId", async (req: AuthenticatedRequest, re
       nextVisitAt: nextVisit?.nextVisitAt?.toISOString() || null,
     },
   });
-});
+}));
 
 /** تحديث إحداثيات المعرض من الميدان: GPS حي + داخل نطاق معقول من الموقع الحالي. */
-router.post("/merchant-location", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/merchant-location", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -1049,7 +1053,7 @@ router.post("/merchant-location", async (req: AuthenticatedRequest, res: Respons
     longitude: fix.longitude,
     accuracy: fix.accuracy,
   });
-});
+}));
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * أوردرات الميدان / توريد الكاش / الحقول المخصصة
@@ -1110,7 +1114,7 @@ function cashSum(entries: Array<{ quantity: number; executedPrice: number | null
   );
 }
 
-router.get("/orders", async (req: AuthenticatedRequest, res: Response) => {
+router.get("/orders", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -1141,9 +1145,9 @@ router.get("/orders", async (req: AuthenticatedRequest, res: Response) => {
       maxCashLimit: rep.maxCustodyLimit,
     },
   });
-});
+}));
 
-router.post("/orders", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/orders", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -1230,9 +1234,9 @@ router.post("/orders", async (req: AuthenticatedRequest, res: Response) => {
     }
     throw error;
   }
-});
+}));
 
-router.get("/cash-handovers", async (req: AuthenticatedRequest, res: Response) => {
+router.get("/cash-handovers", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -1256,9 +1260,9 @@ router.get("/cash-handovers", async (req: AuthenticatedRequest, res: Response) =
     pendingHandoverAmount,
     maxCashLimit: rep.maxCustodyLimit,
   });
-});
+}));
 
-router.post("/cash-handovers", async (req: AuthenticatedRequest, res: Response) => {
+router.post("/cash-handovers", ah(async (req: AuthenticatedRequest, res: Response) => {
   const rep = await getRepConfig(req);
   if (!rep) return denyInactive(res);
 
@@ -1326,6 +1330,6 @@ router.post("/cash-handovers", async (req: AuthenticatedRequest, res: Response) 
     pendingHandoverAmount,
     maxCashLimit: rep.maxCustodyLimit,
   });
-});
+}));
 
 export const repFieldRouter: Router = router;

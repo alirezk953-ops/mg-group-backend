@@ -35,6 +35,7 @@ export interface RepMovementInput {
   notes?: string | null;
   /** معرّف مشترك لكل أصناف نفس فاتورة البيع */
   saleId?: string | null;
+  approvalReason?: string | null;
 }
 
 export interface SaleInvoiceItemInput {
@@ -43,6 +44,7 @@ export interface SaleInvoiceItemInput {
   quantity: number;
   unitId?: number | null;
   executedPrice: number;
+  approvalReason?: string | null;
 }
 
 export interface SaleInvoiceInput {
@@ -667,6 +669,7 @@ export const CustodyService = {
             gpsAccuracy: input.gpsAccuracy ?? null,
             notes: input.notes ?? null,
             saleId,
+            approvalReason: item.approvalReason ?? null,
           },
           repId,
           actor
@@ -1116,15 +1119,47 @@ async function recordMovementInTx(tx: any, input: RepMovementInput, repId: numbe
       ? Number(input.executedPrice)
       : null;
   let priceVariance: number | null = null;
+  let priceExceptionApproved = false;
   if (input.movementType === "sale") {
-    if (executedPrice === null || !Number.isFinite(executedPrice) || executedPrice < 0) {
-      throw new Error("يرجى إدخال سعر البيع الفعلي بشكل صحيح");
+    if (executedPrice === null || !Number.isFinite(executedPrice) || executedPrice <= 0) {
+      throw new Error("يرجى إدخال سعر بيع فعلي صحيح أكبر من صفر");
     }
     if (priceAtIssue !== null) {
       priceVariance = Number((executedPrice - priceAtIssue).toFixed(2));
       const allowedDiff = Math.max(1, priceAtIssue * PRICE_VARIANCE_TOLERANCE_RATIO);
-      if (priceVariance < -allowedDiff) flags.push("PRICE_VARIANCE_BELOW");
-      else if (priceVariance > allowedDiff) flags.push("PRICE_VARIANCE_ABOVE");
+      const minAllowed = Number((priceAtIssue - allowedDiff).toFixed(2));
+      if (executedPrice < minAllowed) {
+        const approverRole = String(actor.role || "");
+        const reason = String(input.approvalReason || "").trim();
+        const canApprove = approverRole === "ADMIN" || approverRole === "EMPLOYEE";
+        if (!canApprove || !reason) {
+          throw new Error(
+            "السعر أقل من الحد الأدنى المسموح لهذا الصنف. يلزم موافقة مشرف/إدارة صريحة مع سبب موثق قبل التسجيل."
+          );
+        }
+        priceExceptionApproved = true;
+        flags.push("PRICE_BELOW_MIN_APPROVED");
+        await tx.custodyAuditLog.create({
+          data: {
+            actorId: actor.id,
+            actorRole: actor.role,
+            action: "SALE_PRICE_BELOW_MIN_APPROVED",
+            entityType: "product",
+            entityId: input.productId,
+            beforeData: { priceAtIssue, minAllowed },
+            afterData: {
+              executedPrice,
+              priceVariance,
+              loadId: input.loadId,
+              repId,
+              quantity: input.quantity,
+              reason,
+            },
+          },
+        });
+      } else if (priceVariance > allowedDiff) {
+        flags.push("PRICE_VARIANCE_ABOVE");
+      }
     }
   }
 
