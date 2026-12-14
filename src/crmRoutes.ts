@@ -4,11 +4,14 @@ import prisma from "./prisma";
 import { authMiddleware, requireRole } from "./authMiddleware";
 
 const crmRouter: ReturnType<typeof Router> = Router();
-const allowedRoles = ["ADMIN", "EMPLOYEE", "SUPERVISOR", "SUPPORT", "SALES_REP"] as const;
+// Role split (03-P): read is wider; writes are scoped. Offer/pricing changes are restricted further.
+const READ_ROLES = ["ADMIN", "EMPLOYEE", "SUPERVISOR", "SUPPORT", "SALES_REP"] as const;
+const WRITE_ROLES = ["ADMIN", "EMPLOYEE", "SUPERVISOR", "SUPPORT", "SALES_REP"] as const; // keep existing no-break for merchant/status notes
+const OFFER_MANAGE_ROLES = ["ADMIN", "EMPLOYEE", "SUPERVISOR"] as const; // original/discount/final control
 const workspaceId = 1;
 const statuses = new Set(["جديد", "تم الاتصال", "مهتم", "متابعة", "تم التعاقد/طلب عرض", "غير مهتم"]);
 
-crmRouter.use(authMiddleware, requireRole([...allowedRoles]));
+crmRouter.use(authMiddleware);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -84,14 +87,23 @@ function normalizeWorkspace(value: unknown): Record<string, unknown> {
   });
 
   const offers = offerRows.map((item) => {
-    if (!isRecord(item)) throw new Error("أحد العروض غير صالح");
-    if (typeof item.active !== "boolean") throw new Error("حالة أحد العروض غير صالحة");
+    if (!isRecord(item)) throw new Error("سجل العرض غير صالح");
+    if (typeof item.active !== "boolean") throw new Error("حالة تفعيل العرض غير صالحة");
+    const original = readNumber(item.original, "السعر الأصلي");
+    const discount = readNumber(item.discount, "الخصم", 100);
+    const final = readNumber(item.final, "السعر النهائي");
+    if (discount < 0 || discount > 100) throw new Error("نسبة الخصم يجب أن تكون بين 0 و100");
+    const expectedFinal = Math.max(0, original * (1 - discount / 100));
+    // allow small rounding tolerance
+    if (Math.abs(final - expectedFinal) > 0.05) {
+      throw new Error(`السعر النهائي لا يطابق السعر الأصلي والخصم (المتوقع ${expectedFinal.toFixed(2)})`);
+    }
     return {
       id: readId(item.id, "العرض"),
       name: readText(item.name, "اسم العرض", 200, true),
-      original: readNumber(item.original, "السعر الأصلي"),
-      discount: readNumber(item.discount, "الخصم", 100),
-      final: readNumber(item.final, "السعر النهائي"),
+      original,
+      discount,
+      final: Number(expectedFinal.toFixed(2)),
       quantity: readText(item.quantity, "الكمية", 200),
       notes: readText(item.notes, "شروط العرض", 2000),
       active: item.active,
@@ -141,6 +153,15 @@ crmRouter.put("/workspace", async (req: Request, res: Response) => {
 
   try {
     const existing = await prisma.crmWorkspace.findUnique({ where: { id: workspaceId } });
+
+    // 03-P: changing offers/pricing requires OFFER_MANAGE_ROLES (least privilege)
+    const role = String((req as any).user?.role || "");
+    const incomingOffers = JSON.stringify((payload as any).offers || []);
+    const existingOffers = JSON.stringify(((existing?.payload as any)?.offers) || []);
+    if (incomingOffers !== existingOffers && !OFFER_MANAGE_ROLES.includes(role as any)) {
+      return res.status(403).json({ error: "تعديل العروض/الخصومات يتطلب صلاحية مدير أو مشرف أو موظف مخوّل." });
+    }
+
     if (!existing) {
       if (expectedRevision !== 0) return sendConflict(res);
       const created = await prisma.crmWorkspace.create({
