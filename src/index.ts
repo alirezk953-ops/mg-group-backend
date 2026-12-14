@@ -761,7 +761,8 @@ app.post("/api/orders", orderCreateLimiter, async (req: Request, res: Response) 
     let customerPhone = req.body.phone || customer.phone;
     let customerAddress = req.body.address || customer.address || "غير محدد";
     const rawItems = Array.isArray(req.body.items) ? req.body.items : [];
-    const customerType = req.body.customerType || (req.body.mode === "wholesale" ? "WHOLESALE" : "RETAIL");
+    // لا نقبل customerType/mode من الطلب العام لمنع انتحال صفة الجملة بدون اعتماد.
+    const customerType = "RETAIL";
     const fulfillmentSource = req.body.fulfillmentSource || "SHOWROOM";
     const source = req.body.channel === "web" ? "MG Group Web Store" : (req.body.source || "Dashboard");
     // تحديد قناة الطلب (WhatsApp | Telegram | Facebook | Website | Dashboard)
@@ -836,11 +837,13 @@ app.post("/api/orders", orderCreateLimiter, async (req: Request, res: Response) 
       name: customerName,
       phone: customerPhone,
       address: customerAddress,
-      customerType: customerType || "RETAIL",
+      // الطلب العام لا يحدد نوع العميل/تسعير الجملة بنفسه؛ التصنيف الافتراضي قطاعي.
+      customerType: "RETAIL",
       fulfillmentSource: fulfillmentSource || "SHOWROOM",
       source: source as any,
       orderChannel: orderChannel as any,
       items,
+      publicCheckout: true,
     });
 
     // Return a minimal, allow-listed payload. Spreading the raw Prisma order

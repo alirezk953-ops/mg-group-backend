@@ -17,6 +17,10 @@ export interface CreateOrderParams {
   customerType?: "RETAIL" | "WHOLESALE" | "COMMERCIAL_PROJECT";
   fulfillmentSource?: "SHOWROOM" | "WAREHOUSE";
   source?: "WhatsApp" | "Telegram" | "Dashboard"; orderChannel?: any; // مصدر الأوردر للتنبيهات
+  /**
+   * طلب عام (غير موثق): لا يسمح بصفة/تسعير جملة من جسم الطلب، ولا يعدّل ملف عميل موجود.
+   */
+  publicCheckout?: boolean;
 }
 
 export class OrderService {
@@ -49,10 +53,13 @@ export class OrderService {
       phone,
       address,
       items,
-      customerType = "RETAIL",
       fulfillmentSource = "SHOWROOM",
       source = "Dashboard",
+      publicCheckout = false,
     } = params;
+    const requestedCustomerType = params.customerType || "RETAIL";
+    // الطلب العام لا يرفع نفسه لجملة/مشروع تجاري ولا يحصل على تسعير جملة بالكمية.
+    const customerType = publicCheckout ? "RETAIL" : requestedCustomerType;
 
     if (!items || items.length === 0) {
       throw new Error("قائمة المنتجات فارغة");
@@ -84,12 +91,15 @@ export class OrderService {
       }
       // الفحص هنا للرسالة فقط؛ الحسم الحقيقي داخل الـ transaction بالأسفل.
 
-      // تحديد سعر البيع: جملة أم قطاعي
-      let appliedPrice = it.unitPrice;
-      let appliedType = it.priceType;
+      // تحديد سعر البيع: جملة أم قطاعي (الطلب العام لا يثق بسعر/نوع قادم من العميل)
+      let appliedPrice = publicCheckout ? undefined : it.unitPrice;
+      let appliedType = publicCheckout ? undefined : it.priceType;
 
       if (!appliedPrice) {
-        if (customerType === "WHOLESALE" || customerType === "COMMERCIAL_PROJECT" || it.quantity >= 3) {
+        const wholesaleEligible =
+          !publicCheckout &&
+          (customerType === "WHOLESALE" || customerType === "COMMERCIAL_PROJECT" || it.quantity >= 3);
+        if (wholesaleEligible) {
           appliedPrice = product.wholesalePrice || product.price;
           appliedType = "WHOLESALE";
         } else {
@@ -113,13 +123,22 @@ export class OrderService {
 
     const profitMargin = Math.max(0, total - totalCost);
 
-    // 2. تحديث بيانات العميل، خصم المخزون حسب المصدر (المعرض أو المخزن)، وحفظ الطلب
+    // 2. ربط/إنشاء العميل، خصم المخزون حسب المصدر (المعرض أو المخزن)، وحفظ الطلب
     const { order: createdOrder, lowStockAlerts } = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.upsert({
-        where: { phone },
-        update: { name, address, customerType },
-        create: { name, phone, address, customerType },
-      });
+      let user = await tx.user.findUnique({ where: { phone } });
+      if (user) {
+        // طلب عام غير موثق: لا نعيد كتابة الاسم/العنوان/نوع العميل لملف قائم.
+        if (!publicCheckout) {
+          user = await tx.user.update({
+            where: { id: user.id },
+            data: { name, address, customerType },
+          });
+        }
+      } else {
+        user = await tx.user.create({
+          data: { name, phone, address, customerType },
+        });
+      }
 
       const triggeredAlerts: { productName: string; currentStock: number; minThreshold: number }[] = [];
 
