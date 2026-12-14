@@ -37,6 +37,11 @@ let lastConnectionError: string | null = null;
 // connected واجهة واتساب قد تكون مفتوحة فعلياً (socket) لكن الاتصال منقطع internalياً،
 // فبنحتاج علم مستقل عشان طلب كود الاقتران ما يتحولش لـ "Connection Closed".
 let socketUsable = false;
+// بعد 401/loggedOut بترجع واتساب 401 مع كل محاولة اتصال بالجلسة القديمة.
+// بنوقف إعادة المحاولة التلقائية ونطلب من الأدمن إعادة الربط من اللوحة،
+// عشان مايحصلش reconnect storm يستهلك السيرفر ويتم رفضنا من واتساب.
+let requiresManualRelink = false;
+const AUTH_DIR = process.env.AUTH_FOLDER || "auth_info_baileys";
 
 function scheduleWhatsAppReconnect(statusCode?: number): void {
   // loggedOut/401 and connectionReplaced/440 require operator action and
@@ -942,6 +947,7 @@ export function getWhatsAppStatus() {
     status,
     qr: currentQR,
     pairingCode: currentPairingCode,
+    requiresRelink: requiresManualRelink,
     ...(lastConnectionError ? { error: lastConnectionError } : {}),
   };
 }
@@ -987,6 +993,25 @@ export async function requestPairingCode(
     // لو السوكيت القديم مات (515 / QR refs ended / 401) لازم نعمل سوكيت جديد
     // قبل طلب الكود، وإلا بايليس يرجّع "Connection Closed" والواجهة تشوف 400 غامض.
     if (!waSock || !socketUsable) {
+      // إذا كانت الجلسة ملغاة من الموبايل (401/loggedOut) لازم نمسح ملفات
+      // الجلسة القديمة قبل فتح سوكيت جديد، وإلا كل اتصال هيرجع 401 ومحاولة
+      // الاقتران هتفشل. المسح هنا فقط عند طلب الأدمن إعادة الربط يدويًا.
+      if (requiresManualRelink || lastDisconnectCode === DisconnectReason.loggedOut || lastDisconnectCode === 401) {
+        try {
+          if (fs.existsSync(AUTH_DIR)) {
+            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+          }
+          console.log("🧹 تم مسح جلسة الواتساب القديمة قبل إعادة الربط");
+        } catch (cleanupError) {
+          console.error(
+            "تعذر مسح جلسة الواتساب القديمة:",
+            cleanupError instanceof Error ? cleanupError.message : cleanupError
+          );
+        }
+        requiresManualRelink = false;
+        lastDisconnectCode = null;
+        lastConnectionError = null;
+      }
       const oldSocket = waSock;
       waSock = null;
       socketUsable = false;
@@ -1022,12 +1047,12 @@ export async function requestPairingCode(
 
 export async function connectToWhatsApp(force = false) {
   if (!isMessagingBotsEnabled()) return;
+  if (!force && requiresManualRelink) return;
   if (!force && (connectInProgress || isConnected)) return;
   connectInProgress = true;
   lastConnectionError = null;
   try {
-    const AUTH_FOLDER = process.env.AUTH_FOLDER || "auth_info_baileys";
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER);
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     const { version } = await fetchLatestBaileysVersion();
 
     const silentLogger: any = {
@@ -1082,24 +1107,21 @@ export async function connectToWhatsApp(force = false) {
           return;
         }
 
-        // لو 401 أو loggedOut نحذف الجلسة القديمة ونفتح جلسة نظيفة فوراً،
-        // لأن scheduleWhatsAppReconnect بيرجّع early في الحالتين دول.
+        // لو 401 أو loggedOut معناها الجلسة اتلغت من الموبايل. إعادة الاتصال
+        // التلقائية بالجلسة القديمة بترجع 401 كل مرة وتعمل reconnect storm،
+        // لذلك بنوقف المحاولات ونطلب من الأدمن إعادة الربط بكود اقتران.
         if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-          console.log("🔄 الجلسة القديمة انتهت أو تم فك الارتباط من الموبايل. جاري تهيئة جلسة نظيفة...");
-          try {
-            const fs = require("fs");
-            if (fs.existsSync(AUTH_FOLDER)) {
-              fs.rmSync(AUTH_FOLDER, { recursive: true, force: true });
-            }
-          } catch {}
-          reconnectAttempt = 0;
-          currentQR = null;
-          if (!reconnectTimer && !connectInProgress) {
-            reconnectTimer = setTimeout(() => {
-              reconnectTimer = null;
-              void connectToWhatsApp();
-            }, 1200);
+          lastConnectionError = "تم إلغاء ربط واتساب من الموبايل. أعد الربط من: واتساب → كود الاقتران.";
+          if (requiresManualRelink) return;
+          requiresManualRelink = true;
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
           }
+          console.error(
+            "⛔ تم إلغاء ربط الواتساب (401). أوقفت إعادة المحاولة التلقائية — أعد الربط من لوحة التحكم: واتساب → كود الاقتران."
+          );
+          return;
         } else {
           scheduleWhatsAppReconnect(statusCode);
         }
@@ -1107,6 +1129,7 @@ export async function connectToWhatsApp(force = false) {
         isConnected = true;
         socketUsable = true;
         reconnectAttempt = 0;
+        requiresManualRelink = false;
         lastDisconnectCode = null;
         lastConnectionError = null;
         currentQR = null;
