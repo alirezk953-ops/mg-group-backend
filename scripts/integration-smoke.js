@@ -51,6 +51,19 @@ async function main() {
     const r2 = await CustodyService.recordRepMovement({ loadId: load.id, productId: prod2.id, movementType: 'sale', quantity: 1, executedPrice: 100, clientRequestId: key }, rep.id, { id: rep.id, role: 'REP', name: 'rep' });
     ok('C08_idempotent_no_double_sale', r1.entry.id === r2.entry.id && r2.idempotent === true, { id1: r1.entry.id, id2: r2.entry.id, idempotent: r2.idempotent });
 
+    // 05-P bot state store TTL/dedupe (durable)
+    const { botStateSet, botStateGet, botStateClaim, botStateDelete } = require('../dist/botStateStore');
+    const k = 'it:bot:' + stamp;
+    await botStateSet(k, 'test', { step: 'AWAITING_PHONE' }, 60000);
+    const got = await botStateGet(k);
+    const c1 = await botStateClaim('it:dedupe:' + stamp, 'd', 60000);
+    const c2 = await botStateClaim('it:dedupe:' + stamp, 'd', 60000);
+    const exp = 'it:exp:' + stamp; await botStateSet(exp,'t',{x:1},1); await new Promise(r=>setTimeout(r,30)); const expGot = await botStateGet(exp);
+    await botStateDelete(k); await botStateDelete('it:dedupe:' + stamp); await botStateDelete(exp);
+    ok('05P_bot_state_persist_roundtrip', got && got.step === 'AWAITING_PHONE', got);
+    ok('05P_bot_state_dedupe_atomic', c1 === true && c2 === false, { c1, c2 });
+    ok('05P_bot_state_ttl_expiry', expGot === null, { expGot });
+
     // cleanup
     try { await prisma.custodyLedger.deleteMany({ where: { loadId: load.id } }); } catch {}
     try { await prisma.custodyAuditLog.deleteMany({ where: { entityType: 'rep_loads', entityId: load.id } }); } catch {}

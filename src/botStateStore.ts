@@ -1,4 +1,5 @@
 import prisma from "./prisma";
+import { logOps } from "./opsLog";
 
 type MemEntry = { value: any; expiresAt: number; kind: string };
 const mem = new Map<string, MemEntry>();
@@ -29,7 +30,8 @@ export async function botStateGet<T = any>(key: string): Promise<T | null> {
       return null;
     }
     return (row.payload as T) ?? null;
-  } catch {
+  } catch (err: any) {
+    logOps("warn", "bot_state.get_fallback_memory", { key, error: err?.message || String(err) });
     return memGet(key);
   }
 }
@@ -43,8 +45,8 @@ export async function botStateSet(key: string, kind: string, value: any, ttlMs: 
       create: { id: key, kind, payload: value, expiresAt },
       update: { kind, payload: value, expiresAt },
     });
-  } catch {
-    // fallback already set in memory
+  } catch (err: any) {
+    logOps("warn", "bot_state.set_fallback_memory", { key, kind, error: err?.message || String(err) });
   }
 }
 
@@ -66,6 +68,7 @@ export async function botStateClaim(key: string, kind: string, ttlMs: number): P
     // unique conflict => already claimed
     if (e?.code === "P2002") return false;
     // DB unavailable: fall back to memory
+    logOps("warn", "bot_state.claim_fallback_memory", { key, kind, error: e?.message || String(e) });
     const existing = memGet(key);
     if (existing) return false;
     memSet(key, kind, true, ttlMs);
