@@ -384,7 +384,6 @@ model Merchant {
   status            String   @default("LEAD_PENDING_REVIEW") // LEAD_PENDING_REVIEW | ACTIVE | FOLLOW_UP | WHATSAPP_LEAD | CLOSED
   source            String   @default("MANUAL")              // MANUAL | WHATSAPP
   notes             String?
-  customFieldValues Json?    @map("custom_field_values")
   zoneId            Int?     @map("zone_id")
   zone              Zone?    @relation(fields: [zoneId], references: [id])
   subZoneId         Int?     @map("sub_zone_id")
@@ -551,22 +550,6 @@ model CashHandover {
   @@map("cash_handovers")
 }
 
-// حقول بيانات المعارض المخصصة — مخزنة في السيرفر وليس في localStorage.
-model CustomFieldDefinition {
-  id          Int      @id @default(autoincrement())
-  key         String   @unique
-  label       String
-  type        String   // text | number | select | date
-  options     Json?
-  showToRep   Boolean  @default(true) @map("show_to_rep")
-  required    Boolean  @default(false)
-  placeholder String?
-  order       Int      @default(0)
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  @@map("custom_field_definitions")
-}
 
 // مساحة CRM مستقلة عن جداول العملاء والتجار الخاصة بالنظام الأساسي.
 model CrmWorkspace {

@@ -16,7 +16,6 @@ import {
   MapPinned,
   Briefcase,
   Store,
-  UserCog,
 } from "lucide-react";
 import type { Staff } from "./types";
 
@@ -168,14 +167,6 @@ export default function Sidebar({
       title: "الفريق والنظام",
       items: [
         {
-          id: "staff",
-          label: "الفريق والمناديب",
-          subtitle: "الموظفون، الصلاحيات، ونطاق الـ GPS",
-          icon: UserCog,
-          color: "text-rose-500",
-          activeBg: isDark ? "bg-rose-600/20 text-rose-300 border-rose-500/40" : "bg-white text-rose-900 border-slate-300 shadow-sm",
-        },
-        {
           id: "customers",
           label: "سجل العملاء",
           subtitle: "متابعة عملاء الجملة والقطاعي",
@@ -201,8 +192,8 @@ export default function Sidebar({
         },
         {
           id: "settings",
-          label: "الحقول ومعاينة المندوب",
-          subtitle: "حقول المعارض وشاشة الموبايل",
+          label: "الإعدادات الكاملة",
+          subtitle: "الفريق والصلاحيات والمناديب ومعاينة التطبيق",
           icon: Settings,
           color: "text-indigo-500",
           activeBg: isDark ? "bg-indigo-600/20 text-indigo-300 border-indigo-500/40" : "bg-white text-indigo-900 border-slate-300 shadow-sm",

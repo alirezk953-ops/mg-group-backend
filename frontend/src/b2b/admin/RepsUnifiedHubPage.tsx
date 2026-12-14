@@ -1,18 +1,15 @@
 ﻿import { useEffect, useState, lazy, Suspense } from "react";
-import {
-  Smartphone,
-  Eye,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Smartphone, Settings } from "lucide-react";
 import type { Staff } from "../../types";
-import { DynamicFieldsBuilderPage } from "./DynamicFieldsBuilderPage";
-const B2BRepAppLazy = lazy(() => import("../rep/B2BRepApp").then((m) => ({ default: m.B2BRepApp })));
+import StaffTab from "../../StaffTab";
+import { RepsManagementPage } from "./RepsManagementPage";
 
-type Section = "dynamic_fields" | "rep_app_preview";
+const B2BRepAppLazy = lazy(() =>
+  import("../rep/B2BRepApp").then((m) => ({ default: m.B2BRepApp }))
+);
 
-interface RepsUnifiedHubPageProps {
+export interface RepsUnifiedHubPageProps {
   currentRole?: Staff["role"];
-  initialSection?: Section;
 }
 
 interface PreviewRep {
@@ -23,28 +20,14 @@ interface PreviewRep {
   isOnline: boolean;
 }
 
-const SECTIONS: { id: Section; label: string; icon: typeof Eye; color: string }[] = [
-  { id: "dynamic_fields", label: "حقول بيانات المعارض", icon: SlidersHorizontal, color: "bg-indigo-600" },
-  { id: "rep_app_preview", label: "معاينة تطبيق المندوب", icon: Eye, color: "bg-emerald-600" },
-];
-
-/**
- * إعدادات حقول المعارض ومعاينة شاشة المندوب على الموبايل (بعد نقل العمليات الميدانية للقائمة الجانبية).
- */
-export function RepsUnifiedHubPage({
-  initialSection = "dynamic_fields",
-}: RepsUnifiedHubPageProps) {
-  const [activeSection, setActiveSection] = useState<Section>(initialSection);
+export function RepsUnifiedHubPage({ currentRole }: RepsUnifiedHubPageProps) {
   const [previewReps, setPreviewReps] = useState<PreviewRep[]>([]);
   const [selectedPreviewRep, setSelectedPreviewRep] = useState<number | "">("");
   const [previewLoading, setPreviewLoading] = useState(false);
+  const safeRole = currentRole || "EMPLOYEE";
 
   useEffect(() => {
-    setActiveSection(initialSection);
-  }, [initialSection]);
-
-  useEffect(() => {
-    if (activeSection !== "rep_app_preview" || selectedPreviewRep !== "") return;
+    if (selectedPreviewRep !== "") return;
     let cancelled = false;
     const load = async () => {
       setPreviewLoading(true);
@@ -70,68 +53,61 @@ export function RepsUnifiedHubPage({
     return () => {
       cancelled = true;
     };
-  }, [activeSection, selectedPreviewRep]);
+  }, [selectedPreviewRep]);
 
   return (
-    <div dir="rtl" className="space-y-6 pb-12 font-sans">
+    <div dir="rtl" className="space-y-10 pb-12 font-sans">
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shadow-inner">
-              <SlidersHorizontal className="w-7 h-7" />
+              <Settings className="w-7 h-7" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  إعدادات الميدان
+                  الإعدادات الكاملة
                 </span>
-                <span className="text-xs text-slate-400">تخصيص بيانات المعارض ومعاينة الموبايل</span>
               </div>
-              <h1 className="text-2xl font-black text-white mt-1">الحقول ومعاينة تطبيق المندوب</h1>
+              <h1 className="text-2xl font-black text-white mt-1">الإعدادات الكاملة</h1>
               <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                أضف حقول بيانات مخصصة تظهر للمندوب عند الزيارة، أو عاين شاشة أي مندوب بالضبط كما يراها على هاتفه بدون أي تعديل.
+                إدارة الفريق والصلاحيات، إعدادات المناديب والسائقين والـGPS، ومعاينة تطبيق المندوب — كل ذلك في صفحة واحدة.
               </p>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/80 p-1.5 rounded-2xl border border-slate-800 self-start lg:self-center shadow-lg">
-            {SECTIONS.map(({ id, label, icon: Icon, color }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveSection(id)}
-                aria-pressed={activeSection === id}
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all ${
-                  activeSection === id
-                    ? `${color} text-white shadow-md`
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{label}</span>
-              </button>
-            ))}
           </div>
         </div>
       </div>
 
-      {activeSection === "dynamic_fields" && (
-        <div className="rounded-3xl bg-slate-100/95 text-slate-900 p-4 sm:p-6 border border-slate-800 shadow-xl">
-          <DynamicFieldsBuilderPage />
-        </div>
-      )}
+      <section className="space-y-4" aria-labelledby="settings-staff-heading">
+        <h2 id="settings-staff-heading" className="text-lg font-black text-slate-800 dark:text-slate-100 px-1">
+          طاقم العمل والصلاحيات
+        </h2>
+        <StaffTab currentRole={safeRole} />
+      </section>
 
-      {activeSection === "rep_app_preview" && (
+      <section className="space-y-4" aria-labelledby="settings-reps-heading">
+        <h2 id="settings-reps-heading" className="text-lg font-black text-slate-800 dark:text-slate-100 px-1">
+          المناديب والسائقون والـGPS
+        </h2>
+        <div className="rounded-3xl bg-slate-100/95 text-slate-900 p-4 sm:p-6 border border-slate-200 shadow-xl">
+          <RepsManagementPage />
+        </div>
+      </section>
+
+      <section className="space-y-4" aria-labelledby="settings-preview-heading">
+        <h2 id="settings-preview-heading" className="text-lg font-black text-slate-800 dark:text-slate-100 px-1">
+          معاينة تطبيق المندوب
+        </h2>
         <div className="animate-in fade-in duration-300 space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex items-center justify-between">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
                 <Smartphone className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white">معاينة حية لشاشة المندوب في الشارع</h3>
+                <h3 className="text-sm font-bold text-white">معاينة حية لشاشة المندوب</h3>
                 <p className="text-xs text-slate-400">
-                  اختر المندوب لترى بالضبط ما يراه على هاتفه: خط السير، الزيارات، العهدة، والأوردرات — بصلاحية الأدمن وبدون أي تعديل.
+                  اختر المندوب لترى شاشته كما يراها على هاتفه (وضع قراءة).
                 </p>
               </div>
             </div>
@@ -139,7 +115,7 @@ export function RepsUnifiedHubPage({
               href="/#rep"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-1 bg-emerald-950/40 border border-emerald-800/60 px-3 py-1.5 rounded-xl"
+              className="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-1 bg-emerald-950/40 border border-emerald-800/60 px-3 py-1.5 rounded-xl w-fit"
             >
               فتح في نافذة كاملة
             </a>
@@ -178,17 +154,17 @@ export function RepsUnifiedHubPage({
               <div className="w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl overflow-hidden border-4 border-slate-800 min-h-[750px]">
                 <Suspense fallback={<div className="p-6 text-center text-slate-400">Loading...</div>}>
                   <B2BRepAppLazy
-                  key={selectedPreviewRep}
-                  previewRepId={Number(selectedPreviewRep)}
-                  readOnly
-                  backLabel="إغلاق المعاينة"
+                    key={selectedPreviewRep}
+                    previewRepId={Number(selectedPreviewRep)}
+                    readOnly
+                    backLabel="إغلاق المعاينة"
                   />
                 </Suspense>
               </div>
             </div>
           )}
         </div>
-      )}
+      </section>
     </div>
   );
 }

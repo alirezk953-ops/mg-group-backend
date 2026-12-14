@@ -193,7 +193,6 @@ function serializeMerchant(merchant: any, orderCount = 0) {
     lastVisitDate: last?.visitedAt ? new Date(last.visitedAt).toISOString() : undefined,
     totalOrdersCount: orderCount,
     totalSpent: 0,
-    customFieldValues: merchant.customFieldValues ?? {},
     visits: [],
     createdAt: merchant.createdAt.toISOString(),
   };
@@ -626,7 +625,6 @@ router.post("/merchants", async (req: AuthenticatedRequest, res: Response) => {
         status: "LEAD_PENDING_REVIEW",
         source: req.body?.source === "WHATSAPP" ? "WHATSAPP" : "MANUAL",
         notes: req.body?.notes ? String(req.body.notes).trim() : null,
-        customFieldValues: (req.body?.customFieldValues ?? {}) as any,
         assignedRepId: rep.id,
         createdByRepId: rep.id,
       },
@@ -640,25 +638,6 @@ router.post("/merchants", async (req: AuthenticatedRequest, res: Response) => {
     throw error;
   }
 });
-
-/** تنظيف قيم الحقول المخصصة للمعرض قبل الحفظ في JSON بالـ DB. */
-export function sanitizeCustomFieldValues(raw: unknown): Record<string, string | number | boolean> | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const clean: Record<string, string | number | boolean> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const key = String(k || "").trim().slice(0, 64);
-    if (!key) continue;
-    if (typeof v === "string") {
-      const val = v.trim().slice(0, 300);
-      if (val !== "") clean[key] = val;
-    } else if (typeof v === "number" && Number.isFinite(v)) {
-      clean[key] = v;
-    } else if (typeof v === "boolean") {
-      clean[key] = v;
-    }
-  }
-  return clean;
-}
 
 /** تحويل لوكيشنات واتساب إلى Leads في الداتابيز (مشتركة بين المندوب والإدارة). */
 export async function syncWhatsappLocationsToDb(createdByRepId: number | null = null) {
@@ -936,18 +915,6 @@ router.post("/visits", async (req: AuthenticatedRequest, res: Response) => {
       include: { merchant: { select: { businessName: true } } },
     });
 
-    const incomingFields = sanitizeCustomFieldValues(req.body?.customFieldValues);
-    if (incomingFields && Object.keys(incomingFields).length > 0) {
-      const prevFields =
-        merchant.customFieldValues && typeof merchant.customFieldValues === "object" && !Array.isArray(merchant.customFieldValues)
-          ? (merchant.customFieldValues as Record<string, unknown>)
-          : {};
-      await prisma.merchant.update({
-        where: { id: merchantId },
-        data: { customFieldValues: { ...prevFields, ...incomingFields } as any },
-      });
-    }
-
     await prisma.staff.update({
       where: { id: rep.id },
       data: {
@@ -1109,20 +1076,6 @@ function serializeRepOrder(order: any) {
   };
 }
 
-function serializeCustomField(field: any) {
-  return {
-    id: String(field.id),
-    label: field.label,
-    key: field.key,
-    type: field.type,
-    options: Array.isArray(field.options) ? field.options : [],
-    showToRep: field.showToRep,
-    required: field.required,
-    placeholder: field.placeholder || undefined,
-    order: field.order,
-  };
-}
-
 /** الكاش الفعلي في حوزة المندوب = مبيعات العهدة - التوريدات المعتمدة من الإدارة فقط. */
 export async function currentCashInHand(repId: number): Promise<number> {
   const [sales, handovers] = await Promise.all([
@@ -1277,89 +1230,6 @@ router.post("/orders", async (req: AuthenticatedRequest, res: Response) => {
     }
     throw error;
   }
-});
-
-router.get("/custom-fields", async (req: AuthenticatedRequest, res: Response) => {
-  const rep = await getRepConfig(req);
-  if (!rep) return denyInactive(res);
-
-  const includeAll = req.user!.role === "ADMIN" && String(req.query.all || "") === "true";
-  const fields = await prisma.customFieldDefinition.findMany({
-    where: includeAll ? {} : { showToRep: true },
-    orderBy: [{ order: "asc" }, { id: "asc" }],
-  });
-  return res.json({ fields: fields.map(serializeCustomField) });
-});
-
-function requireAdmin(res: Response) {
-  return res.status(403).json({ error: "هذه الإعدادات متاحة للمدير العام فقط" });
-}
-
-router.post("/custom-fields", async (req: AuthenticatedRequest, res: Response) => {
-  if (req.user!.role !== "ADMIN") return requireAdmin(res);
-
-  const label = String(req.body?.label || "").trim();
-  const key = String(req.body?.key || "").trim().toLowerCase();
-  const type = String(req.body?.type || "text");
-  const allowedTypes = ["text", "number", "select", "date"];
-  if (!label || !/^[a-z0-9_]+$/.test(key) || !allowedTypes.includes(type)) {
-    return res.status(400).json({ error: "اسم الحقل أو المعرف البرمجي أو النوع غير صالح" });
-  }
-  if (await prisma.customFieldDefinition.findUnique({ where: { key } })) {
-    return res.status(409).json({ error: "المعرف البرمجي موجود مسبقاً" });
-  }
-
-  const options = type === "select"
-    ? (Array.isArray(req.body?.options) ? req.body.options.map((v: unknown) => String(v).trim()).filter(Boolean) : [])
-    : [];
-  if (type === "select" && options.length === 0) {
-    return res.status(400).json({ error: "يرجى كتابة خيار واحد على الأقل" });
-  }
-
-  const maxOrder = await prisma.customFieldDefinition.aggregate({ _max: { order: true } });
-  const field = await prisma.customFieldDefinition.create({
-    data: {
-      label,
-      key,
-      type,
-      options: options.length ? options : null,
-      showToRep: req.body?.showToRep !== false,
-      required: req.body?.required === true,
-      placeholder: req.body?.placeholder ? String(req.body.placeholder).trim().slice(0, 200) : null,
-      order: (maxOrder._max.order ?? 0) + 1,
-    },
-  });
-  return res.status(201).json({ field: serializeCustomField(field) });
-});
-
-router.patch("/custom-fields/:id", async (req: AuthenticatedRequest, res: Response) => {
-  if (req.user!.role !== "ADMIN") return requireAdmin(res);
-
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "معرّف الحقل غير صالح" });
-
-  const data: Record<string, unknown> = {};
-  if (req.body?.label !== undefined) data.label = String(req.body.label).trim();
-  if (req.body?.showToRep !== undefined) data.showToRep = Boolean(req.body.showToRep);
-  if (req.body?.required !== undefined) data.required = Boolean(req.body.required);
-  if (req.body?.placeholder !== undefined) data.placeholder = req.body.placeholder ? String(req.body.placeholder).trim().slice(0, 200) : null;
-  if (req.body?.order !== undefined) data.order = Math.max(0, Number(req.body.order) || 0);
-  if (req.body?.options !== undefined && Array.isArray(req.body.options)) {
-    data.options = req.body.options.map((v: unknown) => String(v).trim()).filter(Boolean);
-  }
-  if (Object.keys(data).length === 0) return res.status(400).json({ error: "لا توجد بيانات للتحديث" });
-
-  const field = await prisma.customFieldDefinition.update({ where: { id }, data: data as any });
-  return res.json({ field: serializeCustomField(field) });
-});
-
-router.delete("/custom-fields/:id", async (req: AuthenticatedRequest, res: Response) => {
-  if (req.user!.role !== "ADMIN") return requireAdmin(res);
-
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "معرّف الحقل غير صالح" });
-  await prisma.customFieldDefinition.delete({ where: { id } });
-  return res.json({ ok: true });
 });
 
 router.get("/cash-handovers", async (req: AuthenticatedRequest, res: Response) => {

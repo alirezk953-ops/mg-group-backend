@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
-import type { Merchant, CustomFieldDefinition } from "../types";
+import type { Merchant } from "../types";
 import { formatDistance } from "./repUtils";
 import {
   Navigation2,
@@ -19,7 +19,6 @@ interface MerchantRouteCardProps {
   distanceMeters: number;
   isClosest: boolean;
   isVisitedToday?: boolean;
-  repCustomFields: CustomFieldDefinition[];
   onCheckIn: (merchant: Merchant) => void;
   onOpenDetails: (merchant: Merchant) => void;
 }
@@ -36,7 +35,6 @@ export const MerchantRouteCard: React.FC<MerchantRouteCardProps> = ({
   distanceMeters,
   isClosest,
   isVisitedToday: isVisitedTodayProp,
-  repCustomFields,
   onCheckIn,
   onOpenDetails,
 }) => {
@@ -201,25 +199,6 @@ export const MerchantRouteCard: React.FC<MerchantRouteCardProps> = ({
               </span>
             )}
           </p>
-
-          {/* Custom field capsules */}
-          {repCustomFields.length > 0 && (
-            <div className="flex items-center gap-1 flex-wrap mt-2">
-              {repCustomFields.map((field) => {
-                const val = merchant.customFieldValues?.[field.key];
-                if (val === undefined || val === "") return null;
-                return (
-                  <span
-                    key={field.id}
-                    className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/60 b2b-tabular-nums"
-                  >
-                    <span className="text-slate-400 ml-1">{field.label}:</span>
-                    {String(val)}
-                  </span>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         {/* ── Row 3: Action Buttons (thumb zone) ── */}

@@ -177,11 +177,6 @@ export const MerchantList: React.FC<MerchantListProps> = ({
               <span className="inline-flex items-center px-2 py-1 rounded-lg text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200/60">
                 {merchant.subZoneName}
               </span>
-              {merchant.customFieldValues?.business_type && (
-                <span className="inline-flex items-center px-2 py-1 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
-                  {merchant.customFieldValues.business_type}
-                </span>
-              )}
             </div>
 
             {/* ── Stats Row ── */}

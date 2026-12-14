@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { imageFileToCompressedDataUrl } from "./repImage";
-import type { CustomFieldDefinition, Merchant, VisitOutcome, VisitRecord } from "../types";
+import type { Merchant, VisitOutcome, VisitRecord } from "../types";
 import {
   X,
   ShoppingCart,
@@ -21,14 +21,12 @@ import {
 
 interface CheckInBottomSheetProps {
   merchant: Merchant | null;
-  customFields?: CustomFieldDefinition[];
   isOpen: boolean;
   onClose: () => void;
   onSaveVisit: (
     merchantId: string,
     visit: Omit<VisitRecord, "id"> & {
       signatureUrl?: string;
-      customFieldValues?: Record<string, unknown>;
       orderItemsText?: string;
     }
   ) => void | Promise<void | { clientId?: string }>;
@@ -116,7 +114,6 @@ const OUTCOMES: Array<{
 
 export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
   merchant,
-  customFields = [],
   isOpen,
   onClose,
   onSaveVisit,
@@ -129,7 +126,6 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
   const [orderAmount, setOrderAmount] = useState("");
   const [orderItemsText, setOrderItemsText] = useState("");
   const [nextVisitAt, setNextVisitAt] = useState("");
-  const [customValues, setCustomValues] = useState<Record<string, any>>({});
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>();
   const [photoName, setPhotoName] = useState("");
   const [signatureDataUrl, setSignatureDataUrl] = useState<string | undefined>();
@@ -147,7 +143,6 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
     setOrderAmount("");
     setOrderItemsText("");
     setNextVisitAt("");
-    setCustomValues(merchant?.customFieldValues ? { ...merchant.customFieldValues } : {});
     setPhotoDataUrl(undefined);
     setPhotoName("");
     setSignatureDataUrl(undefined);
@@ -156,7 +151,7 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
     setIsSavedSuccessfully(false);
     const canvas = signatureRef.current;
     if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
-  }, [merchant?.id, merchant?.customFieldValues, isOpen]);
+  }, [merchant?.id, isOpen]);
 
   if (!isOpen || !merchant) return null;
 
@@ -178,7 +173,6 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
         nextVisitAt: nextVisitAt ? new Date(`${nextVisitAt}T12:00:00`).toISOString() : undefined,
         photoUrl: photoDataUrl,
         signatureUrl: signatureDataUrl,
-        customFieldValues: Object.keys(customValues).length > 0 ? customValues : undefined,
       } as any);
       setIsSavedSuccessfully(true);
       setReceipt({
@@ -510,46 +504,6 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
                   />
                   <p className="text-[10px] text-slate-400 mt-1">إن لم ترفق صورة، يُرسل التوقيع كإثبات للزيارة.</p>
                 </div>
-
-                {customFields.length > 0 && (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-                    <div className="text-xs font-black text-slate-700">بيانات إضافية للمعرض</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {customFields.map((field) => {
-                        const val = customValues[field.key] ?? "";
-                        return (
-                          <div key={field.id}>
-                            <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                              {field.label}
-                            </label>
-                            {field.type === "select" ? (
-                              <select
-                                value={val}
-                                onChange={(e) => setCustomValues((p) => ({ ...p, [field.key]: e.target.value }))}
-                                className="w-full p-2 rounded-xl border border-slate-200 bg-white text-xs"
-                              >
-                                <option value="">-- اختر --</option>
-                                {field.options?.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
-                                value={val}
-                                onChange={(e) => setCustomValues((p) => ({ ...p, [field.key]: e.target.value }))}
-                                placeholder={field.placeholder || ""}
-                                className="w-full p-2 rounded-xl border border-slate-200 bg-white text-xs"
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 {errorMsg && (
                   <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold">

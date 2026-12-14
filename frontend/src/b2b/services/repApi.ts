@@ -114,18 +114,6 @@ export interface RepOrdersResponse {
   };
 }
 
-export interface ServerCustomField {
-  id: string;
-  label: string;
-  key: string;
-  type: "text" | "number" | "select" | "date";
-  options: string[];
-  showToRep: boolean;
-  required: boolean;
-  placeholder?: string;
-  order: number;
-}
-
 export interface CashHandoverRecord {
   id: number;
   amount: number;
@@ -176,7 +164,6 @@ export interface NewMerchantPayload {
   address?: string;
   latitude?: number | null;
   longitude?: number | null;
-  customFieldValues?: Record<string, unknown>;
   notes?: string;
 }
 
@@ -190,7 +177,6 @@ export interface NewVisitPayload {
   photoUrl?: string;
   signatureUrl?: string;
   nextVisitAt?: string;
-  customFieldValues?: Record<string, unknown>;
 }
 
 export interface CheckInPayload {
@@ -296,15 +282,6 @@ export const repApi = {
     itemsText?: string;
     gps: GpsPayload;
   }) => request<RepOrderRecord>("/orders", jsonInit("POST", payload)),
-
-  customFields: (all = false) =>
-    request<{ fields: ServerCustomField[] }>(`/custom-fields${all ? "?all=true" : ""}`),
-  createCustomField: (payload: Partial<ServerCustomField>) =>
-    request<{ field: ServerCustomField }>("/custom-fields", jsonInit("POST", payload)),
-  updateCustomField: (id: string, payload: Partial<ServerCustomField>) =>
-    request<{ field: ServerCustomField }>(`/custom-fields/${id}`, jsonInit("PATCH", payload)),
-  deleteCustomField: (id: string) =>
-    request<{ ok: boolean }>(`/custom-fields/${id}`, { method: "DELETE" }),
 
   cashHandovers: () =>
     request<{

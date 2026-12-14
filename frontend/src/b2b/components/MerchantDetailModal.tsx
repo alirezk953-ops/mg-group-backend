@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import type { Merchant, VisitRecord, VisitOutcome, CustomFieldDefinition } from "../types";
+import type { Merchant, VisitRecord, VisitOutcome } from "../types";
 import { 
   X, 
   MapPin, 
@@ -16,7 +16,6 @@ import { RepQuickHistory } from "../rep/RepQuickHistory";
 
 interface MerchantDetailModalProps {
   merchant: Merchant | null;
-  customFields: CustomFieldDefinition[];
   isOpen: boolean;
   onClose: () => void;
   onAddVisit: (merchantId: string, visit: Omit<VisitRecord, "id">) => void | Promise<void>;
@@ -30,7 +29,6 @@ interface MerchantDetailModalProps {
 
 export const MerchantDetailModal: React.FC<MerchantDetailModalProps> = ({
   merchant,
-  customFields,
   isOpen,
   onClose,
   onAddVisit,
@@ -211,27 +209,6 @@ export const MerchantDetailModal: React.FC<MerchantDetailModalProps> = ({
 
             <div className="mt-3">
               <RepQuickHistory merchantId={merchant.id} enabled={enableQuickHistory} />
-            </div>
-
-            {/* Custom Dynamic Fields Values */}
-            <div className="bg-slate-50/70 rounded-2xl p-4 border border-slate-200/70">
-              <h3 className="text-xs font-bold text-slate-700 mb-3 flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-blue-600" />
-                بيانات الحقول المخصصة للمعرض
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                {customFields.map((field) => {
-                  const val = merchant.customFieldValues?.[field.key];
-                  return (
-                    <div key={field.id} className="bg-white p-2.5 rounded-xl border border-slate-200/70">
-                      <span className="text-slate-400 block text-[11px] font-medium">{field.label}</span>
-                      <span className="text-slate-800 font-semibold mt-0.5 block b2b-tabular-nums">
-                        {val !== undefined && val !== "" ? String(val) : "غير محدد"}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
 
             {/* Visit History Section */}

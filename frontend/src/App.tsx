@@ -25,9 +25,6 @@ const CustodyManagerPageLazy = lazy(() =>
 const MerchantsZonesPageLazy = lazy(() =>
   import("./b2b/admin/MerchantsZonesPage").then((m) => ({ default: m.MerchantsZonesPage }))
 );
-const StaffAndRepsHubPageLazy = lazy(() =>
-  import("./b2b/admin/StaffAndRepsHubPage").then((m) => ({ default: m.StaffAndRepsHubPage }))
-);
 const RepsUnifiedHubPageLazy = lazy(() =>
   import("./b2b/admin/RepsUnifiedHubPage").then((m) => ({ default: m.RepsUnifiedHubPage }))
 );
@@ -49,15 +46,13 @@ export default function App() {
       return "orders";
     }
   });
-  const [settingsSection, setSettingsSection] = useState<"dynamic_fields" | "rep_app_preview">("dynamic_fields");
-
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     try {
       const legacy: Record<string, NavTab> = {
         b2b_merchants: "merchants",
         b2b_fields: "settings",
         custody_manager: "custody",
-        staff: "staff",
+        staff: "settings",
         invoices: "orders",
         settings: "settings",
       };
@@ -271,7 +266,6 @@ export default function App() {
   const lowStockCount = products.filter((p) => p.stock <= (p.minStockThreshold || 3)).length;
 
   const handleSelectTab = (tab: NavTab) => {
-    if (tab === "settings") setSettingsSection("dynamic_fields");
     if (tab === "orders") setOrdersSubTab("orders");
     setActiveTab(tab);
   };
@@ -308,10 +302,7 @@ export default function App() {
           onRefresh={refreshAll}
           loading={loading}
           onMenuClick={() => setMobileMenuOpen(true)}
-          onOpenRepPreview={() => {
-            setSettingsSection("rep_app_preview");
-            setActiveTab("settings");
-          }}
+          onOpenRepPreview={() => setActiveTab("settings")}
         />
 
         {/* جسم الصفحة الرئيسي بحسب التبويب النشط */}
@@ -373,9 +364,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === "staff" && (
-              <StaffAndRepsHubPageLazy currentRole={currentUser.role} theme={theme} />
-            )}
+
 
             {activeTab === "warranty" && <WarrantyTabLazy theme={theme} />}
 
@@ -386,10 +375,7 @@ export default function App() {
             {activeTab === "whatsapp" && <WhatsAppTabLazy />}
 
             {activeTab === "settings" && (
-              <RepsUnifiedHubPageLazy
-                currentRole={currentUser.role}
-                initialSection={settingsSection}
-              />
+              <RepsUnifiedHubPageLazy currentRole={currentUser.role} />
             )}
           </Suspense>
         </main>

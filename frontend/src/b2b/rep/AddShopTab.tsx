@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
-import type { Merchant, Zone, CustomFieldDefinition } from "../types";
+import type { Merchant, Zone } from "../types";
 import {
   Building2,
   Navigation,
   Check,
-  Sparkles,
   Save,
   RotateCcw,
   AlertTriangle,
@@ -17,14 +16,12 @@ type GpsStatus = "idle" | "capturing" | "success" | "denied" | "unavailable" | "
 
 interface AddShopTabProps {
   zones: Zone[];
-  customFields: CustomFieldDefinition[];
   onAddMerchant: (merchant: Merchant) => void | Promise<void>;
   onCancel: () => void;
 }
 
 export const AddShopTab: React.FC<AddShopTabProps> = ({
   zones,
-  customFields,
   onAddMerchant,
   onCancel,
 }) => {
@@ -58,11 +55,8 @@ export const AddShopTab: React.FC<AddShopTabProps> = ({
   const [manualLng, setManualLng] = useState("");
   const [showManualInput, setShowManualInput] = useState(false);
 
-  // Custom fields values
-  const [customValues, setCustomValues] = useState<Record<string, any>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const repFields = customFields.filter((f) => f.showToRep);
   const currentZoneObj = zones.find((z) => z.name === zoneName) || zones[0];
 
   // ─── استخراج نص رسالة الخطأ من GeolocationPositionError ──────────────────
@@ -160,14 +154,6 @@ export const AddShopTab: React.FC<AddShopTabProps> = ({
       return;
     }
 
-    const missingFields = repFields.filter(
-      (field) => field.required && !String(customValues[field.key] ?? "").trim()
-    );
-    if (missingFields.length > 0) {
-      toast.error(`يرجى ملء الحقول المطلوبة: ${missingFields.map((f) => f.label).join("، ")}`);
-      return;
-    }
-
     const newMerchant: Merchant = {
       id: "m-" + Date.now(),
       businessName: businessName.trim(),
@@ -184,7 +170,6 @@ export const AddShopTab: React.FC<AddShopTabProps> = ({
       isWhatsAppLead: false,
       totalOrdersCount: 0,
       totalSpent: 0,
-      customFieldValues: customValues,
       visits: [],
       createdAt: new Date().toISOString(),
     };
@@ -476,55 +461,6 @@ export const AddShopTab: React.FC<AddShopTabProps> = ({
             />
           </div>
         </div>
-
-        {/* Dynamic Custom Fields configured for Rep */}
-        {repFields.length > 0 && (
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-5 shadow-xs space-y-3">
-            <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5 border-b border-slate-100 pb-2">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              بيانات إضافية مطلوبة للمندوب
-            </h3>
-
-            {repFields.map((field) => {
-              const currentVal = customValues[field.key] ?? "";
-
-              return (
-                <div key={field.id}>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    {field.label} {field.required && <span className="text-rose-500">*</span>}
-                  </label>
-
-                  {field.type === "select" ? (
-                    <select
-                      value={currentVal}
-                      onChange={(e) =>
-                        setCustomValues({ ...customValues, [field.key]: e.target.value })
-                      }
-                      className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white"
-                    >
-                      <option value="">-- اختر --</option>
-                      {field.options?.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type={field.type === "number" ? "number" : "text"}
-                      value={currentVal}
-                      onChange={(e) =>
-                        setCustomValues({ ...customValues, [field.key]: e.target.value })
-                      }
-                      placeholder={field.placeholder || "اكتب هنا..."}
-                      className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white"
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
 
         {/* Action Buttons */}
         <div className="flex items-center gap-3 pt-1">

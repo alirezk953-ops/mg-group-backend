@@ -12,7 +12,7 @@ import {
   Building,
   Trash2,
 } from "lucide-react";
-import type { Merchant, Zone, CustomFieldDefinition } from "../types";
+import type { Merchant, Zone } from "../types";
 import { repAdminApi } from "../services/repAdminApi";
 import type { AdminRepOption } from "../services/repAdminApi";
 import { KpiCard } from "../components/KpiCard";
@@ -26,7 +26,6 @@ export const MerchantsZonesPage: React.FC = () => {
   // Data States (100% PostgreSQL-backed)
   const [merchants, setMerchants] = useState<Merchant[]>([]);
   const [zones, setZones] = useState<Zone[]>([]);
-  const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
   const [reps, setReps] = useState<AdminRepOption[]>([]);
   const [todayVisitsCount, setTodayVisitsCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -58,7 +57,6 @@ export const MerchantsZonesPage: React.FC = () => {
       const data = await repAdminApi.adminMerchants();
       setMerchants(data.merchants || []);
       setZones(data.zones || []);
-      setCustomFields(data.customFields || []);
       setTodayVisitsCount(data.todayVisitsCount || 0);
     } catch (err: any) {
       toast.error(err?.message || "تعذر تحميل التجار والمناطق من السيرفر");
@@ -133,7 +131,6 @@ export const MerchantsZonesPage: React.FC = () => {
           latitude: savedMerchant.latitude,
           longitude: savedMerchant.longitude,
           assignedRepId: savedMerchant.assignedRepId ?? null,
-          customFieldValues: savedMerchant.customFieldValues,
         });
         const updated = res.adminMerchant || savedMerchant;
         setMerchants((prev) => prev.map((m) => (m.id === savedMerchant.id ? updated : m)));
@@ -152,7 +149,6 @@ export const MerchantsZonesPage: React.FC = () => {
           latitude: savedMerchant.latitude,
           longitude: savedMerchant.longitude,
           assignedRepId: savedMerchant.assignedRepId ?? null,
-          customFieldValues: savedMerchant.customFieldValues,
         });
         if (res.adminMerchant) {
           setMerchants((prev) => [res.adminMerchant!, ...prev]);
@@ -427,7 +423,6 @@ export const MerchantsZonesPage: React.FC = () => {
       {/* Detail / History Modal (read-only for visits because field visits require live rep GPS) */}
       <MerchantDetailModal
         merchant={detailModalMerchant}
-        customFields={customFields}
         isOpen={Boolean(detailModalMerchant)}
         onClose={() => setDetailModalMerchant(null)}
         allowVisitLogging={false}
@@ -441,7 +436,6 @@ export const MerchantsZonesPage: React.FC = () => {
       <EditMerchantModal
         merchant={editModalMerchant}
         zones={zones}
-        customFields={customFields}
         reps={reps}
         isOpen={isEditModalOpen}
         onClose={() => {

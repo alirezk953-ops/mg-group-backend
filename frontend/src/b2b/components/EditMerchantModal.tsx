@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import type { Merchant, Zone, CustomFieldDefinition } from "../types";
+import type { Merchant, Zone } from "../types";
 import type { AdminRepOption } from "../services/repAdminApi";
-import { X, Building2, Save, Sparkles } from "lucide-react";
+import { X, Building2, Save } from "lucide-react";
 
 interface EditMerchantModalProps {
   merchant: Merchant | null;
   zones: Zone[];
-  customFields: CustomFieldDefinition[];
   reps: AdminRepOption[];
   isOpen: boolean;
   onClose: () => void;
@@ -17,7 +16,6 @@ interface EditMerchantModalProps {
 export const EditMerchantModal: React.FC<EditMerchantModalProps> = ({
   merchant,
   zones,
-  customFields,
   reps,
   isOpen,
   onClose,
@@ -35,7 +33,6 @@ export const EditMerchantModal: React.FC<EditMerchantModalProps> = ({
   // لا توجد إحداثيات افتراضية — المعرض بدون موقع حقيقي يفضل بدون إحداثيات.
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
-  const [customValues, setCustomValues] = useState<Record<string, any>>({});
 
   useEffect(() => {
     if (merchant) {
@@ -50,7 +47,6 @@ export const EditMerchantModal: React.FC<EditMerchantModalProps> = ({
       setAssignedRepId(merchant.assignedRepId ? String(merchant.assignedRepId) : "");
       setLatitude(merchant.latitude);
       setLongitude(merchant.longitude);
-      setCustomValues(merchant.customFieldValues || {});
     } else {
       setBusinessName("");
       setOwnerName("");
@@ -63,16 +59,11 @@ export const EditMerchantModal: React.FC<EditMerchantModalProps> = ({
       setAssignedRepId("");
       setLatitude(null);
       setLongitude(null);
-      setCustomValues({});
     }
   }, [merchant, zones]);
 
   // When zone changes, update subZone options
   const currentZoneObj = zones.find((z) => z.name === zoneName) || zones[0];
-
-  const handleCustomChange = (key: string, val: any) => {
-    setCustomValues((prev) => ({ ...prev, [key]: val }));
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,7 +97,6 @@ export const EditMerchantModal: React.FC<EditMerchantModalProps> = ({
       lastVisitRep: merchant?.lastVisitRep,
       totalOrdersCount: merchant?.totalOrdersCount || 0,
       totalSpent: merchant?.totalSpent || 0,
-      customFieldValues: customValues,
       visits: merchant?.visits || [],
       createdAt: merchant?.createdAt || new Date().toISOString(),
     };
@@ -321,66 +311,6 @@ export const EditMerchantModal: React.FC<EditMerchantModalProps> = ({
                 />
               </div>
             </div>
-
-            {/* Custom Dynamic Fields Section */}
-            {customFields.length > 0 && (
-              <div className="pt-3 border-t border-slate-100">
-                <h4 className="text-xs font-bold text-slate-800 mb-3 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  الحقول المخصصة المفعّلة
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {customFields.map((field) => {
-                    const currentVal = customValues[field.key] ?? "";
-
-                    return (
-                      <div key={field.id}>
-                        <label className="text-xs font-semibold text-slate-700 block mb-1">
-                          {field.label} {field.required && <span className="text-rose-500">*</span>}
-                        </label>
-                        {field.type === "select" ? (
-                          <select
-                            value={currentVal}
-                            onChange={(e) => handleCustomChange(field.key, e.target.value)}
-                            className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
-                          >
-                            <option value="">-- اختر --</option>
-                            {field.options?.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        ) : field.type === "date" ? (
-                          <input
-                            type="date"
-                            value={currentVal}
-                            onChange={(e) => handleCustomChange(field.key, e.target.value)}
-                            className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
-                          />
-                        ) : field.type === "number" ? (
-                          <input
-                            type="number"
-                            value={currentVal}
-                            onChange={(e) => handleCustomChange(field.key, e.target.value)}
-                            placeholder={field.placeholder}
-                            className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
-                          />
-                        ) : (
-                          <input
-                            type="text"
-                            value={currentVal}
-                            onChange={(e) => handleCustomChange(field.key, e.target.value)}
-                            placeholder={field.placeholder}
-                            className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             {/* Footer Buttons */}
             <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">

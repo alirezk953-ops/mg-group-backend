@@ -35,20 +35,6 @@ export interface SubZone {
   zoneId: string;
 }
 
-export type CustomFieldType = "text" | "number" | "select" | "date";
-
-export interface CustomFieldDefinition {
-  id: string;
-  label: string;
-  key: string;
-  type: CustomFieldType;
-  options?: string[]; // for select
-  showToRep: boolean;
-  required: boolean;
-  placeholder?: string;
-  order: number;
-}
-
 export interface Merchant {
   id: string;
   businessName: string;
@@ -70,7 +56,6 @@ export interface Merchant {
   lastVisitRep?: string;
   totalOrdersCount: number;
   totalSpent: number;
-  customFieldValues: Record<string, any>;
   visits: VisitRecord[];
   createdAt: string;
 }

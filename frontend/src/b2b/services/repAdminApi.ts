@@ -1,4 +1,4 @@
-import type { CustomFieldDefinition, Merchant, Zone } from "../types";
+import type { Merchant, Zone } from "../types";
 
 /**
  * واجهة إدارة خطوط السير اليومية للمناديب.
@@ -177,7 +177,6 @@ export const repAdminApi = {
       todayVisitsCount: number;
       merchants: Merchant[];
       zones: Zone[];
-      customFields: CustomFieldDefinition[];
     }>("/merchants"),
 
   syncWhatsappToDb: () =>
@@ -199,7 +198,6 @@ export const repAdminApi = {
     latitude?: number | null;
     longitude?: number | null;
     assignedRepId?: number | null;
-    customFieldValues?: Record<string, unknown>;
     notes?: string;
   }) =>
     request<{ success: boolean; merchant: RouteMerchantOption; adminMerchant?: Merchant }>(
@@ -222,7 +220,6 @@ export const repAdminApi = {
       latitude?: number | null;
       longitude?: number | null;
       assignedRepId?: number | null;
-      customFieldValues?: Record<string, unknown>;
       notes?: string;
     }
   ) =>

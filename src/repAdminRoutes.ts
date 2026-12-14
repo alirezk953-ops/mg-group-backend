@@ -7,7 +7,6 @@ import {
   buildRepTodaySnapshot,
   currentCashInHand,
   loadRepConfigById,
-  sanitizeCustomFieldValues,
   serializeRepIdentity,
   syncWhatsappLocationsToDb,
 } from "./repFieldRoutes";
@@ -588,10 +587,6 @@ function serializeAdminMerchant(m: any, orderCount = 0, totalSpent = 0) {
     lastVisitRep: lastVisit?.rep?.name || undefined,
     totalOrdersCount: orderCount,
     totalSpent,
-    customFieldValues:
-      m.customFieldValues && typeof m.customFieldValues === "object" && !Array.isArray(m.customFieldValues)
-        ? m.customFieldValues
-        : {},
     visits: visits.map((v: any) => ({
       id: String(v.id),
       merchantId: String(m.id),
@@ -615,7 +610,7 @@ repAdminRouter.get(
   async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const date = routeDayKey();
-      const [merchants, zones, customFields, orderStats, todayVisitsCount] = await Promise.all([
+      const [merchants, zones, orderStats, todayVisitsCount] = await Promise.all([
         prisma.merchant.findMany({
           where: { status: { not: "DELETED" } },
           orderBy: { createdAt: "desc" },
@@ -634,9 +629,6 @@ repAdminRouter.get(
         prisma.zone.findMany({
           orderBy: { name: "asc" },
           include: { subZones: { orderBy: { name: "asc" } } },
-        }),
-        prisma.customFieldDefinition.findMany({
-          orderBy: [{ order: "asc" }, { id: "asc" }],
         }),
         prisma.repOrder.groupBy({
           by: ["merchantId"],
@@ -662,17 +654,6 @@ repAdminRouter.get(
           name: z.name,
           city: z.city,
           subZones: z.subZones.map((s) => ({ id: String(s.id), name: s.name, zoneId: String(z.id) })),
-        })),
-        customFields: customFields.map((f) => ({
-          id: String(f.id),
-          label: f.label,
-          key: f.key,
-          type: f.type,
-          options: Array.isArray(f.options) ? f.options : [],
-          showToRep: f.showToRep,
-          required: f.required,
-          placeholder: f.placeholder || undefined,
-          order: f.order,
         })),
       });
     } catch (error: any) {
@@ -712,7 +693,6 @@ repAdminRouter.post(
       const ownerName = req.body?.ownerName ? String(req.body.ownerName).trim() : null;
       const whatsappPhone = req.body?.whatsappPhone ? String(req.body.whatsappPhone).trim() : null;
       const notes = req.body?.notes ? String(req.body.notes).trim() : null;
-      const customFieldValues = sanitizeCustomFieldValues(req.body?.customFieldValues) ?? {};
       const allowedStatuses = ["LEAD_PENDING_REVIEW", "ACTIVE", "FOLLOW_UP", "WHATSAPP_LEAD", "CLOSED"];
       const requestedStatus = req.body?.status ? String(req.body.status).trim().toUpperCase() : "ACTIVE";
       const status = allowedStatuses.includes(requestedStatus) ? requestedStatus : "ACTIVE";
@@ -789,7 +769,6 @@ repAdminRouter.post(
           subZoneId: resolvedZones.subZoneId,
           assignedRepId,
           notes,
-          customFieldValues: customFieldValues as any,
           status,
           source: "MANUAL",
         },
@@ -883,10 +862,6 @@ repAdminRouter.put(
         const resolvedZones = await resolveZoneAndSubZoneIds(req.body?.zoneName, req.body?.subZoneName);
         if (resolvedZones.zoneId !== null) data.zoneId = resolvedZones.zoneId;
         if (resolvedZones.subZoneId !== null) data.subZoneId = resolvedZones.subZoneId;
-      }
-      if (req.body?.customFieldValues !== undefined) {
-        const cleanFields = sanitizeCustomFieldValues(req.body.customFieldValues);
-        if (cleanFields) data.customFieldValues = cleanFields;
       }
       if (Object.keys(data).length === 0) return res.status(400).json({ error: "لا توجد تغييرات" });
 

@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import type {
   Merchant,
   Zone,
-  CustomFieldDefinition,
   VisitOutcome,
   VisitRecord,
 } from "../types";
@@ -110,8 +109,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
   // ─── البيانات: السيرفر مصدر الحقيقة، وlocalStorage للنسخة القديمة فقط ────
   const [merchants, setMerchants] = useState<Merchant[]>(() => b2bStorage.getMerchants());
   const [zones, setZones] = useState<Zone[]>(() => b2bStorage.getZones());
-  // الحقول من السيرفر؛ لا نستخدم INITIAL_CUSTOM_FIELDS المحلية إلا كقائمة فارغة.
-  const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
   const [repIdentity, setRepIdentity] = useState<RepIdentity | null>(null);
   const [today, setToday] = useState<RepToday | null>(null);
   const [serverMode, setServerMode] = useState(false);
@@ -323,11 +320,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
     }
   }, []);
 
-  const loadCustomFields = useCallback(async () => {
-    const data = await repApi.customFields();
-    setCustomFields(data.fields as CustomFieldDefinition[]);
-  }, []);
-
   const refreshQueue = useCallback(() => {
     setQueueItems(getQueueItems());
   }, []);
@@ -384,8 +376,8 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
           setCashSummary(preview.cash);
           setServerMode(true);
           authenticatedRef.current = false;
-          // نفس ترويسة المعاينة تُستخدم لقراءة المعارض/المناطق/الحقول ببيانات المندوب.
-          await Promise.allSettled([loadMerchants(), loadZones(), loadCustomFields()]);
+          // نفس ترويسة المعاينة تُستخدم لقراءة المعارض/المناطق ببيانات المندوب.
+          await Promise.allSettled([loadMerchants(), loadZones()]);
           return;
         }
         const me = await repApi.me();
@@ -393,7 +385,7 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
         setRepIdentity(me.user);
         authenticatedRef.current = true;
         setServerMode(true);
-        await Promise.all([loadMerchants(), loadToday(), loadCashSummary(), loadZones(), loadCustomFields()]);
+        await Promise.all([loadMerchants(), loadToday(), loadCashSummary(), loadZones()]);
         if (!cancelled) await syncServerWhatsappLeads();
       } catch (error) {
         // وضع القراءة فقط: لا نُنشئ بيانات وهمية ونقول للمندوب إنها اتحفظت.
@@ -411,7 +403,7 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isPreview, previewRepId, loadMerchants, loadToday, loadCashSummary, loadZones, loadCustomFields, syncServerWhatsappLeads]);
+  }, [isPreview, previewRepId, loadMerchants, loadToday, loadCashSummary, loadZones, syncServerWhatsappLeads]);
 
   // لا نكتب بيانات السيرفر في localStorage؛ النسخة القديمة فقط تستخدمه.
   useEffect(() => {
@@ -523,7 +515,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
     merchantId: string,
     visitData: Omit<VisitRecord, "id"> & {
       signatureUrl?: string;
-      customFieldValues?: Record<string, unknown>;
       orderItemsText?: string;
     }
   ): Promise<{ clientId: string }> => {
@@ -544,7 +535,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
       photoUrl: visitData.photoUrl,
       signatureUrl: visitData.signatureUrl,
       nextVisitAt: visitData.nextVisitAt,
-      customFieldValues: visitData.customFieldValues,
     };
 
     let saved: any;
@@ -617,9 +607,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
                   : m.totalSpent,
               status: saved.outcome === "ORDER_PLACED" ? "ACTIVE" : m.status,
               isWhatsAppLead: false,
-              customFieldValues: visitData.customFieldValues
-                ? { ...(m.customFieldValues || {}), ...visitData.customFieldValues }
-                : m.customFieldValues,
             }
           : m
       )
@@ -676,7 +663,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
         address: newMerchant.address,
         latitude: Number.isFinite(newMerchant.latitude) ? newMerchant.latitude : null,
         longitude: Number.isFinite(newMerchant.longitude) ? newMerchant.longitude : null,
-        customFieldValues: newMerchant.customFieldValues,
       });
       setMerchants((prev) => [created, ...prev]);
       await loadToday();
@@ -798,8 +784,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
     openCheckIn(existing);
     setActiveBottomTab("route");
   };
-
-  const repCustomFields = customFields.filter((f) => f.showToRep);
 
   const notifications = useMemo(
     () => buildRepNotifications({ today, queueStats, gps: repGps, cash: cashSummary }),
@@ -974,7 +958,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
                   distanceMeters={distance}
                   isClosest={!publishedRouteActive && index === 0}
                   isVisitedToday={visitedIds.has(String(merchant.id))}
-                  repCustomFields={repCustomFields}
                   onCheckIn={openCheckIn}
                   onOpenDetails={(m) => setDetailModalMerchant(m)}
                 />
@@ -1011,7 +994,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
         {activeBottomTab === "add_shop" && (
           <AddShopTab
             zones={zones}
-            customFields={customFields}
             onAddMerchant={handleAddMerchantFromStreet}
             onCancel={() => setActiveBottomTab("route")}
           />
@@ -1034,7 +1016,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
       {/* 4. Check-In Sliding Bottom Sheet */}
       <CheckInBottomSheet
         merchant={checkInMerchant}
-        customFields={repCustomFields}
         isOpen={Boolean(checkInMerchant)}
         onClose={() => {
           setCheckInMerchant(null);
@@ -1049,7 +1030,6 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
       {/* 5. Merchant Detail Modal */}
       <MerchantDetailModal
         merchant={detailModalMerchant}
-        customFields={customFields}
         isOpen={Boolean(detailModalMerchant)}
         onClose={() => setDetailModalMerchant(null)}
         onAddVisit={async (mId, visit) => {
@@ -1086,7 +1066,7 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
         serverMode={serverMode}
         pendingSyncCount={queueStats.pending}
         onRefreshAll={async () => {
-          await Promise.allSettled([loadToday(), loadMerchants(), loadCashSummary(), loadZones(), loadCustomFields()]);
+          await Promise.allSettled([loadToday(), loadMerchants(), loadCashSummary(), loadZones()]);
           toast.success("تم تحديث كل بيانات الصفحة من السيرفر ✅");
         }}
         onOpenSync={() => setShowSyncCenter(true)}
