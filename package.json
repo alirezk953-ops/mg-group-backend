@@ -13,7 +13,8 @@
     "dev": "ts-node --transpile-only src/index.ts",
     "db:migrate": "prisma migrate deploy",
     "db:baseline": "prisma migrate resolve --applied 20261115120000_init",
-    "db:status": "prisma migrate status"
+    "db:status": "prisma migrate status",
+    "test:smoke": "node scripts/integration-smoke.js"
   },
   "dependencies": {
     "@google/genai": "^2.30.0",
