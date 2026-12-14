@@ -26,8 +26,18 @@ export interface OfflineQueueItem {
   result?: any;
 }
 
-const KEY = "rep-offline-queue-v1";
+const KEY_BASE = "rep-offline-queue-v1";
+let queueScope = "anonymous";
 const MAX_ITEMS = 400;
+
+function storageKey() {
+  return `${KEY_BASE}:${queueScope}`;
+}
+
+export function setQueueScope(scope: string | number | null | undefined) {
+  const next = String(scope ?? "").trim();
+  queueScope = next || "anonymous";
+}
 
 function nowIso() {
   return new Date().toISOString();
@@ -43,8 +53,14 @@ function uid(prefix: string) {
 
 function read(): OfflineQueueItem[] {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
+    const raw = localStorage.getItem(storageKey());
+    if (!raw) {
+      // migrate legacy shared queue once (best effort)
+      const legacy = localStorage.getItem(KEY_BASE);
+      if (!legacy) return [];
+      const parsedLegacy = JSON.parse(legacy);
+      return Array.isArray(parsedLegacy) ? (parsedLegacy as OfflineQueueItem[]) : [];
+    }
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as OfflineQueueItem[]) : [];
   } catch {
@@ -52,11 +68,28 @@ function read(): OfflineQueueItem[] {
   }
 }
 
+let lastQueueWarning: string | null = null;
+export function getQueueWarning() { return lastQueueWarning; }
+
 function write(items: OfflineQueueItem[]) {
-  const compact = items
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .slice(-MAX_ITEMS);
-  localStorage.setItem(KEY, JSON.stringify(compact));
+  let compact = items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (compact.length > MAX_ITEMS) {
+    const synced = compact.filter((i) => i.status === "synced");
+    const unsynced = compact.filter((i) => i.status !== "synced");
+    if (unsynced.length <= MAX_ITEMS) {
+      // drop oldest synced only
+      const keepSynced = synced.slice(-(MAX_ITEMS - unsynced.length));
+      compact = [...unsynced, ...keepSynced].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      lastQueueWarning = "تم حذف عناصر مُزامنة قديمة فقط لتوفير مساحة الطابور.";
+    } else {
+      // never silently drop unsynced actions
+      compact = unsynced;
+      lastQueueWarning = `طابور المزامنة ممتلئ (${unsynced.length} عنصر غير مُزامن). لا يمكن إسقاط عناصر غير مُزامنة — زامن الآن.`;
+    }
+  } else {
+    lastQueueWarning = null;
+  }
+  localStorage.setItem(storageKey(), JSON.stringify(compact));
 }
 
 export function getQueueItems(): OfflineQueueItem[] {

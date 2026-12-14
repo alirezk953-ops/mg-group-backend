@@ -36,6 +36,7 @@ export interface RepMovementInput {
   /** معرّف مشترك لكل أصناف نفس فاتورة البيع */
   saleId?: string | null;
   approvalReason?: string | null;
+  clientRequestId?: string | null;
 }
 
 export interface SaleInvoiceItemInput {
@@ -45,6 +46,7 @@ export interface SaleInvoiceItemInput {
   unitId?: number | null;
   executedPrice: number;
   approvalReason?: string | null;
+  clientRequestId?: string | null;
 }
 
 export interface SaleInvoiceInput {
@@ -645,15 +647,29 @@ export const CustodyService = {
    * 5ب. فاتورة بيع واحدة بعدة أصناف: كل الأصناف تُكتب في نفس الـ Transaction
    * وتشترك في saleId واحد، فيطلع إثبات/QR واحد يغطي الفاتورة كلها.
    */
-  async recordSaleInvoice(input: SaleInvoiceInput, repId: number, actor: CustodyActor) {
+  async recordSaleInvoice(input: SaleInvoiceInput & { clientRequestId?: string | null; saleId?: string | null }, repId: number, actor: CustodyActor) {
     const items = input.items || [];
     if (items.length === 0) throw new Error("أضف صنفاً واحداً على الأقل للفاتورة");
     if (items.length > 20) throw new Error("الحد الأقصى 20 صنفاً في الفاتورة الواحدة");
 
-    const saleId = `INV-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const requestedSaleId = String((input as any).saleId || (input as any).clientRequestId || "").trim();
+    const saleId = requestedSaleId || `INV-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    if (requestedSaleId) {
+      const existing = await prisma.custodyLedger.findMany({ where: { saleId: requestedSaleId, repId, movementType: "sale" }, orderBy: { id: "asc" } });
+      if (existing.length > 0) {
+        return {
+          saleId: requestedSaleId,
+          entries: existing,
+          total: existing.reduce((sum: number, e: any) => sum + Number(e.executedPrice ?? 0) * Number(e.quantity ?? 0), 0),
+          idempotent: true,
+        };
+      }
+    }
+
     const entries = await prisma.$transaction(async (tx: any) => {
       const created: any[] = [];
-      for (const item of items) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         const entry = await recordMovementInTx(
           tx,
           {
@@ -670,6 +686,7 @@ export const CustodyService = {
             notes: input.notes ?? null,
             saleId,
             approvalReason: item.approvalReason ?? null,
+            clientRequestId: (item as any).clientRequestId ?? (requestedSaleId ? `${requestedSaleId}:${i}:${item.productId}` : null),
           },
           repId,
           actor
@@ -1024,6 +1041,13 @@ export const CustodyService = {
  * كتابة حركة واحدة داخل Transaction ممرّرة — تُستخدم للحركة المنفردة وللفاتورة متعددة الأصناف.
  */
 async function recordMovementInTx(tx: any, input: RepMovementInput, repId: number, actor: CustodyActor) {
+  const clientRequestId = String((input as any).clientRequestId || "").trim() || null;
+  if (clientRequestId) {
+    const existing = await tx.custodyLedger.findUnique({ where: { clientRequestId } });
+    if (existing) {
+      return { entry: existing, flags: (existing as any).flags?.alerts || [], gpsDistanceMeters: null, idempotent: true };
+    }
+  }
   const loads: any[] = await tx.$queryRaw`
     SELECT * FROM "rep_loads" WHERE "id" = ${input.loadId} FOR UPDATE
   `;
@@ -1190,25 +1214,35 @@ async function recordMovementInTx(tx: any, input: RepMovementInput, repId: numbe
         ? { alerts: [], notes: input.notes }
         : null;
 
-  const entry = await tx.custodyLedger.create({
-    data: {
-      loadId: input.loadId,
-      repId,
-      productId: input.productId,
-      unitId: lockedUnit ? lockedUnit.id : null,
-      movementType: input.movementType,
-      quantity: input.quantity,
-      priceAtIssue,
-      executedPrice,
-      priceVariance,
-      gpsLat: input.gpsLat ?? null,
-      gpsLng: input.gpsLng ?? null,
-      gpsAccuracy: input.gpsAccuracy ?? null,
-      flags: flagsPayload,
-      saleId: input.saleId ?? null,
-      createdById: actor.id,
-    },
-  });
+  let entry;
+  try {
+    entry = await tx.custodyLedger.create({
+      data: {
+        loadId: input.loadId,
+        repId,
+        productId: input.productId,
+        unitId: lockedUnit ? lockedUnit.id : null,
+        movementType: input.movementType,
+        quantity: input.quantity,
+        priceAtIssue,
+        executedPrice,
+        priceVariance,
+        gpsLat: input.gpsLat ?? null,
+        gpsLng: input.gpsLng ?? null,
+        gpsAccuracy: input.gpsAccuracy ?? null,
+        flags: flagsPayload,
+        saleId: input.saleId ?? null,
+        clientRequestId,
+        createdById: actor.id,
+      },
+    });
+  } catch (e: any) {
+    if (e?.code === "P2002" && clientRequestId) {
+      const existing = await tx.custodyLedger.findUnique({ where: { clientRequestId } });
+      if (existing) return { entry: existing, flags: (existing as any).flags?.alerts || [], gpsDistanceMeters: null, idempotent: true };
+    }
+    throw e;
+  }
 
   if (flags.length > 0 || input.movementType === "damaged") {
     await tx.custodyAuditLog.create({

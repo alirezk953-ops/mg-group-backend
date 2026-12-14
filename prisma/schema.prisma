@@ -314,6 +314,8 @@ model CustodyLedger {
   flags           Json?
   /// معرّف عملية البيع: كل أصناف فاتورة واحدة تشترك في نفس الرقم
   saleId          String?      @map("sale_id")
+  /// Idempotency key for retry-safe custody movements
+  clientRequestId String?      @unique @map("client_request_id")
   serverCreatedAt DateTime     @default(now()) @map("server_created_at") @db.Timestamptz(6)
   createdById     Int          @map("created_by")
   createdBy       Staff        @relation("CreatedCustodyLedgers", fields: [createdById], references: [id])

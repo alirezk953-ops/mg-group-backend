@@ -39,6 +39,7 @@ import {
   getQueueStats,
   makeVisitOptimistic,
   retryFailedItems,
+  setQueueScope,
   shouldQueueError,
   type OfflineQueueItem,
 } from "./repOfflineQueue";
@@ -110,6 +111,11 @@ export const B2BRepApp: React.FC<B2BRepAppProps> = ({
   const [merchants, setMerchants] = useState<Merchant[]>(() => b2bStorage.getMerchants());
   const [zones, setZones] = useState<Zone[]>(() => b2bStorage.getZones());
   const [repIdentity, setRepIdentity] = useState<RepIdentity | null>(null);
+  useEffect(() => {
+    const scope = repIdentity?.id ?? (previewRepId ? `preview:${previewRepId}` : "anonymous");
+    setQueueScope(scope);
+    setQueueItems(getQueueItems());
+  }, [repIdentity?.id, previewRepId]);
   const [today, setToday] = useState<RepToday | null>(null);
   const [serverMode, setServerMode] = useState(false);
   const [connectionError, setConnectionError] = useState("");
