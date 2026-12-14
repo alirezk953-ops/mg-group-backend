@@ -1,11 +1,41 @@
 import { Router, Response, Request } from "express";
+import rateLimit from "express-rate-limit";
 import prisma from "./prisma";
 import { authMiddleware, requireRole, AuthenticatedRequest } from "./authMiddleware";
 import { CustodyService } from "./custodyService";
 import { generateSaleInvoicePdf } from "./invoiceService";
+import { buildProofUrl, verifyProofToken } from "./custodyProofToken";
 
 export const custodyRouter: Router = Router();
 export const repRouter: Router = Router();
+
+const proofLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "محاولات كثيرة جداً. حاول لاحقاً." },
+});
+
+async function logProofAccessAttempt(input: {
+  action: string;
+  entityType: string;
+  entityId: number;
+  details: Record<string, unknown>;
+}) {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        details: input.details as any,
+      },
+    });
+  } catch (e) {
+    console.error("Proof audit log failed:", e);
+  }
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // مسارات الإدارة وأمين المخزن (/api/custody/...)
@@ -157,40 +187,111 @@ custodyRouter.post(
   }
 );
 
-// إثبات فاتورة بيع كاملة (كل الأصناف في QR واحد) — JSON
-custodyRouter.get("/sale-proof/:saleId", async (req: Request, res: Response) => {
+function sanitizePublicSaleProof(proof: any) {
+  return {
+    saleId: proof.saleId,
+    repName: proof.repName,
+    serverCreatedAt: proof.serverCreatedAt,
+    total: proof.total,
+    items: (proof.items || []).map((item: any) => ({
+      productName: item.productName,
+      category: item.category,
+      warrantyMonths: item.warrantyMonths,
+      quantity: item.quantity,
+      executedPrice: item.executedPrice,
+    })),
+  };
+}
+
+// إثبات فاتورة بيع كاملة (QR عام آمن بتوكن موقّع) — JSON تحقق محدود
+custodyRouter.get("/sale-proof/:token", proofLimiter, async (req: Request, res: Response) => {
+  const token = String(req.params.token || "");
+  const verified = verifyProofToken(token, "sale-invoice");
+  if (!verified) {
+    await logProofAccessAttempt({
+      action: "CUSTODY_PROOF_INVALID_TOKEN",
+      entityType: "sale-proof",
+      entityId: 0,
+      details: { kind: "sale-invoice", ip: req.ip, userAgent: req.get("user-agent") || "" },
+    });
+    return res.status(404).json({ error: "رابط إثبات الفاتورة غير صالح أو منتهي" });
+  }
   try {
-    const proof = await CustodyService.getSaleProof(String(req.params.saleId || ""));
-    if (!proof) return res.status(404).json({ error: "إثبات الفاتورة غير موجود" });
-    res.json({ success: true, data: proof });
+    const proof = await CustodyService.getSaleProof(verified.id);
+    if (!proof) {
+      await logProofAccessAttempt({
+        action: "CUSTODY_PROOF_NOT_FOUND",
+        entityType: "sale-proof",
+        entityId: 0,
+        details: { kind: "sale-invoice", saleId: verified.id, ip: req.ip },
+      });
+      return res.status(404).json({ error: "إثبات الفاتورة غير موجود" });
+    }
+    res.json({ success: true, data: sanitizePublicSaleProof(proof) });
   } catch (err: any) {
     res.status(500).json({ error: "تعذر جلب إثبات الفاتورة" });
   }
 });
 
-// فاتورة PDF حقيقية لعرضها/تحميلها عند مسح QR
-custodyRouter.get("/sale-proof/:saleId/invoice", async (req: Request, res: Response) => {
+// فاتورة PDF حقيقية لعرضها/تحميلها عند مسح QR (توكن موقّع)
+custodyRouter.get("/sale-proof/:token/invoice", proofLimiter, async (req: Request, res: Response) => {
+  const token = String(req.params.token || "");
+  const verified = verifyProofToken(token, "sale-invoice");
+  if (!verified) {
+    await logProofAccessAttempt({
+      action: "CUSTODY_PROOF_INVALID_TOKEN",
+      entityType: "sale-proof-invoice",
+      entityId: 0,
+      details: { kind: "sale-invoice", ip: req.ip, userAgent: req.get("user-agent") || "" },
+    });
+    return res.status(404).json({ error: "رابط إثبات الفاتورة غير صالح أو منتهي" });
+  }
   try {
-    const proof = await CustodyService.getSaleProof(String(req.params.saleId || ""));
+    const proof = await CustodyService.getSaleProof(verified.id);
     if (!proof) {
+      await logProofAccessAttempt({
+        action: "CUSTODY_PROOF_NOT_FOUND",
+        entityType: "sale-proof-invoice",
+        entityId: 0,
+        details: { kind: "sale-invoice", saleId: verified.id, ip: req.ip },
+      });
       return res.status(404).json({ error: "إثبات الفاتورة غير موجود" });
     }
-    generateSaleInvoicePdf(proof, res);
+    generateSaleInvoicePdf(sanitizePublicSaleProof(proof), res);
   } catch (err: any) {
     console.error("Sale invoice PDF error:", err);
     if (!res.headersSent) res.status(500).json({ error: "تعذر إنشاء الفاتورة" });
   }
 });
 
-// إثبات البيع العام للعميل عبر QR (بدون واتساب)
-custodyRouter.get("/proof/:ledgerId", async (req: Request, res: Response) => {
+// إثبات البيع العام للعميل عبر QR (توكن موقّع، بدون معرف تسلسلي)
+custodyRouter.get("/proof/:token", proofLimiter, async (req: Request, res: Response) => {
+  const token = String(req.params.token || "");
+  const verified = verifyProofToken(token, "sale-ledger");
+  if (!verified) {
+    await logProofAccessAttempt({
+      action: "CUSTODY_PROOF_INVALID_TOKEN",
+      entityType: "custody-proof",
+      entityId: 0,
+      details: { kind: "sale-ledger", ip: req.ip, userAgent: req.get("user-agent") || "" },
+    });
+    return res.status(404).json({ error: "رابط إثبات البيع غير صالح أو منتهي" });
+  }
   try {
-    const ledgerId = Number(req.params.ledgerId);
+    const ledgerId = Number(verified.id);
     if (!Number.isInteger(ledgerId) || ledgerId <= 0) {
-      return res.status(400).json({ error: "رقم الإيصال غير صالح" });
+      return res.status(404).json({ error: "إثبات البيع غير موجود" });
     }
     const proof = await CustodyService.getProofOfSale(ledgerId);
-    if (!proof) return res.status(404).json({ error: "إثبات البيع غير موجود" });
+    if (!proof) {
+      await logProofAccessAttempt({
+        action: "CUSTODY_PROOF_NOT_FOUND",
+        entityType: "custody-proof",
+        entityId: ledgerId,
+        details: { kind: "sale-ledger", ip: req.ip },
+      });
+      return res.status(404).json({ error: "إثبات البيع غير موجود" });
+    }
     generateSaleInvoicePdf(
       {
         saleId: `SALE-${proof.proofId}`,
@@ -199,9 +300,7 @@ custodyRouter.get("/proof/:ledgerId", async (req: Request, res: Response) => {
         total: Number(proof.executedPrice || 0) * Number(proof.quantity || 0),
         items: [
           {
-            productName:
-              proof.productName +
-              (proof.serialNumber ? ` (${proof.serialNumber})` : ""),
+            productName: proof.productName,
             quantity: proof.quantity,
             executedPrice: proof.executedPrice,
           },
@@ -209,7 +308,6 @@ custodyRouter.get("/proof/:ledgerId", async (req: Request, res: Response) => {
       },
       res
     );
-    return;
   } catch (err: any) {
     res.status(500).json({ error: "تعذر جلب إثبات البيع" });
   }
@@ -289,7 +387,8 @@ repRouter.post("/sale-invoice", authMiddleware, async (req: AuthenticatedRequest
   try {
     const actor = { id: req.user!.id, role: req.user!.role, name: req.user!.name };
     const result = await CustodyService.recordSaleInvoice(req.body, req.user!.id, actor);
-    res.status(201).json({ success: true, data: result });
+    const proofUrl = buildProofUrl("sale-invoice", result.saleId);
+    res.status(201).json({ success: true, data: { ...result, proofUrl } });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || "تعذر تسجيل فاتورة البيع" });
   }
@@ -300,8 +399,46 @@ repRouter.post("/movements", authMiddleware, async (req: AuthenticatedRequest, r
   try {
     const actor = { id: req.user!.id, role: req.user!.role, name: req.user!.name };
     const result = await CustodyService.recordRepMovement(req.body, req.user!.id, actor);
-    res.status(201).json({ success: true, data: result });
+    const entryId = (result as any)?.entry?.id;
+    const proofUrl =
+      (result as any)?.entry?.movementType === "sale" && entryId
+        ? buildProofUrl("sale-ledger", entryId)
+        : undefined;
+    res.status(201).json({ success: true, data: { ...result, proofUrl } });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || "تعذر تسجيل الحركة" });
+  }
+});
+
+// رابط إثبات آمن لعملية بيع يملكها المندوب (بدلاً من كشف معرف تسلسلي عام)
+repRouter.get("/proof-link", authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const ledgerId = Number(req.query.ledgerId);
+    if (!Number.isInteger(ledgerId) || ledgerId <= 0) {
+      return res.status(400).json({ error: "معرف غير صالح" });
+    }
+    const entry = await prisma.custodyLedger.findUnique({
+      where: { id: ledgerId },
+      select: { id: true, repId: true, movementType: true, saleId: true },
+    });
+    if (!entry || entry.movementType !== "sale") {
+      return res.status(404).json({ error: "إثبات البيع غير موجود" });
+    }
+    const isOwner = entry.repId === req.user!.id;
+    const isPrivileged = ["ADMIN", "EMPLOYEE", "SUPERVISOR"].includes(String(req.user!.role));
+    if (!isOwner && !isPrivileged) {
+      await logProofAccessAttempt({
+        action: "CUSTODY_PROOF_LINK_FORBIDDEN",
+        entityType: "custody-proof",
+        entityId: ledgerId,
+        details: { actorId: req.user!.id, role: req.user!.role, ownerRepId: entry.repId },
+      });
+      return res.status(403).json({ error: "غير مصرح" });
+    }
+    const proofUrl = buildProofUrl("sale-ledger", entry.id);
+    const invoiceUrl = entry.saleId ? buildProofUrl("sale-invoice", entry.saleId) : null;
+    return res.json({ success: true, data: { proofUrl, invoiceUrl } });
+  } catch (err: any) {
+    return res.status(500).json({ error: "تعذر إنشاء رابط الإثبات" });
   }
 });

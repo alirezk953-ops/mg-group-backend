@@ -129,7 +129,7 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
   const [notes, setNotes] = useState<string>("");
 
   // عرض QR لإثبات البيع بدون واتساب
-  const [proofLedgerId, setProofLedgerId] = useState<number | null>(null);
+  const [proofUrl, setProofUrl] = useState<string | null>(null);
 
   // فاتورة بيع واحدة بعدة أصناف
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
@@ -137,7 +137,7 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
     Array<{ productId: number; quantity: number; executedPrice: string }>
   >([]);
   const [invoiceNotes, setInvoiceNotes] = useState("");
-  const [invoiceProofId, setInvoiceProofId] = useState<string | null>(null);
+  const [invoiceProofUrl, setInvoiceProofUrl] = useState<string | null>(null);
 
   const fetchCustody = useCallback(async () => {
     try {
@@ -254,7 +254,7 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
       }
 
       if (movementType === "sale" && json.data?.entry?.id) {
-        setProofLedgerId(json.data.entry.id);
+        setProofUrl(json.data.proofUrl || (json.data.entry?.id ? `/api/custody/proof/${json.data.entry.id}` : null));
       }
 
       setActiveItem(null);
@@ -306,7 +306,7 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
       if (!res.ok) throw new Error(json.error || "تعذر تسجيل فاتورة البيع");
       toast.success("تم تسجيل الفاتورة وإثباتها بنجاح ✅");
       setShowInvoiceModal(false);
-      setInvoiceProofId(json.data.saleId);
+      setInvoiceProofUrl(json.data.proofUrl || (json.data.saleId ? `/api/custody/sale-proof/${json.data.saleId}/invoice` : null));
       await fetchCustody();
     } catch (err: any) {
       toast.error(err?.message || "تعذر تسجيل فاتورة البيع");
@@ -607,7 +607,14 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setProofLedgerId(s.ledgerId)}
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(`/api/rep/proof-link?ledgerId=${s.ledgerId}`, { headers: { ...(localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {}) } });
+                      const json = await res.json().catch(() => ({}));
+                      if (res.ok && json?.data?.proofUrl) setProofUrl(json.data.proofUrl);
+                      else alert(json?.error || "تعذر إنشاء رابط الإثبات");
+                    } catch { alert("تعذر إنشاء رابط الإثبات"); }
+                  }}
                   className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 font-bold flex items-center gap-1"
                 >
                   <QrCode className="w-3.5 h-3.5" />
@@ -734,7 +741,7 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
       )}
 
       {/* نافذة إثبات البيع QR للعميل بدون واتساب */}
-      {proofLedgerId !== null && (
+      {proofUrl && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 max-w-xs w-full text-center space-y-3 shadow-2xl">
             <QrCode className="w-10 h-10 text-indigo-600 mx-auto" />
@@ -746,20 +753,20 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
               alt="QR Proof"
               className="w-40 h-40 mx-auto rounded-xl border border-slate-200"
               src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                `${window.location.origin}/api/custody/proof/${proofLedgerId}`
+                (proofUrl.startsWith('http') ? proofUrl : `${window.location.origin}${proofUrl}`)
               )}`}
             />
             <a
-              href={`/api/custody/proof/${proofLedgerId}`}
+              href={proofUrl}
               target="_blank"
               rel="noreferrer"
               className="block text-[11px] font-mono text-indigo-600 underline break-all"
             >
-              /api/custody/proof/{proofLedgerId}
+              {proofUrl}
             </a>
             <button
               type="button"
-              onClick={() => setProofLedgerId(null)}
+              onClick={() => setProofUrl(null)}
               className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
             >
               إغلاق
@@ -906,7 +913,7 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
       )}
 
       {/* إثبات الفاتورة متعددة الأصناف */}
-      {invoiceProofId !== null && (
+      {invoiceProofUrl && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 max-w-xs w-full text-center space-y-3 shadow-2xl">
             <QrCode className="w-10 h-10 text-emerald-600 mx-auto" />
@@ -916,20 +923,20 @@ export const RepCustodyTab: React.FC<RepCustodyTabProps> = ({
               alt="Invoice Proof QR"
               className="w-40 h-40 mx-auto rounded-xl border border-slate-200"
               src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                `${window.location.origin}/api/custody/sale-proof/${invoiceProofId}/invoice`
+                (invoiceProofUrl.startsWith('http') ? invoiceProofUrl : `${window.location.origin}${invoiceProofUrl}`)
               )}`}
             />
             <a
-              href={`/api/custody/sale-proof/${invoiceProofId}/invoice`}
+              href={invoiceProofUrl || "#"}
               target="_blank"
               rel="noreferrer"
               className="block text-[11px] font-mono text-emerald-700 underline break-all"
             >
-              /api/custody/sale-proof/{invoiceProofId}/invoice
+              {invoiceProofUrl}
             </a>
             <button
               type="button"
-              onClick={() => setInvoiceProofId(null)}
+              onClick={() => setInvoiceProofUrl(null)}
               className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
             >
               إغلاق

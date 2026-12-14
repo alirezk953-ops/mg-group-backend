@@ -147,24 +147,25 @@ export const CustodyService = {
               `الصنف "${product.name}" يتطلب تحديد ${item.quantity} رقم تسلسلي (Serial Number)`
             );
           }
+          const seen = new Set<string>();
           for (const sn of serials) {
+            if (seen.has(sn)) throw new Error(`السيريال ${sn} مكرر في نفس الحمولة`);
+            seen.add(sn);
             const existingUnits: any[] = await tx.$queryRaw`
               SELECT * FROM "product_units" WHERE "serial_number" = ${sn} FOR UPDATE
             `;
-            let unit = existingUnits[0];
+            const unit = existingUnits[0];
             if (!unit) {
-              // إنشاء الوحدة في المخزن تلقائياً إذا لم تكن مسجلة مسبقاً ثم صرفها
-              unit = await tx.productUnit.create({
-                data: {
-                  productId: product.id,
-                  serialNumber: sn,
-                  status: "in_stock",
-                },
-              });
-            } else if (unit.productId !== product.id && unit.product_id !== product.id) {
+              throw new Error(`السيريال ${sn} غير مسجل في المخزن ولا يمكن صرفه`);
+            }
+            if ((unit.productId ?? unit.product_id) !== product.id) {
               throw new Error(`السيريال ${sn} مسجل لصنف آخر`);
-            } else if (unit.status !== "in_stock" && unit.status !== "returned") {
+            }
+            if (unit.status !== "in_stock") {
               throw new Error(`السيريال ${sn} غير متاح للصرف (حالته الحالية: ${unit.status})`);
+            }
+            if (unit.currentLoadId ?? unit.current_load_id) {
+              throw new Error(`السيريال ${sn} مرتبط بحمولة أخرى ولا يمكن صرفه`);
             }
             units.push(unit);
           }
@@ -199,6 +200,24 @@ export const CustodyService = {
 
       // تحديث الوحدات وتسجيل حركات issue في custody_ledger (INSERT-only)
       for (const prep of preparedItems) {
+        // خصم مخزون المصنع (warehouse) ذرياً مع منع السالب وعدم ترك الإجمالي غير متناسق
+        const stockUpdate = await tx.product.updateMany({
+          where: {
+            id: prep.product.id,
+            warehouseStock: { gte: prep.quantity },
+            stock: { gte: prep.quantity },
+          },
+          data: {
+            warehouseStock: { decrement: prep.quantity },
+            stock: { decrement: prep.quantity },
+          },
+        });
+        if (stockUpdate.count === 0) {
+          throw new Error(
+            `المخزون غير كافٍ للصنف "${prep.product.name}" في مخزن المصنع (المطلوب: ${prep.quantity})`
+          );
+        }
+
         if (prep.units.length > 0) {
           for (const unit of prep.units) {
             await tx.productUnit.update({
@@ -768,7 +787,10 @@ export const CustodyService = {
       const shortages: Array<{ productId: number; name: string; expected: number; actual: number; shortage: number; value: number }> = [];
 
       for (const [productId, row] of summaryMap.entries()) {
-        const expectedRemaining = Math.max(0, row.issued - row.sold - row.returned - row.damaged);
+        // "returned" هنا = مرتجع عميل للمندوب أثناء العهدة (ما زال مع المندوب ولم يعد للمخزن بعد).
+        // لذلك الكمية التي يجب أن تعود فعلياً للمخزن = المصروف - المباع - التالف.
+        const shouldReturnToWarehouse = Math.max(0, row.issued - row.sold - row.damaged);
+        const expectedRemaining = shouldReturnToWarehouse;
         const actualObj = actualMap.get(productId);
         const actualReturned = actualObj ? Number(actualObj.actualReturnedQty) : expectedRemaining;
 
@@ -800,6 +822,18 @@ export const CustodyService = {
                 shortageQty,
               },
               createdById: actor.id,
+            },
+          });
+        }
+
+        // إعادة الكمية المرتجعة فعلياً إلى مخزن المصنع (تعويض خصم الصرف عند الإصدار)
+        const actualReturnedToWarehouse = Math.max(0, Math.min(actualReturned, expectedRemaining));
+        if (actualReturnedToWarehouse > 0) {
+          await tx.product.update({
+            where: { id: productId },
+            data: {
+              warehouseStock: { increment: actualReturnedToWarehouse },
+              stock: { increment: actualReturnedToWarehouse },
             },
           });
         }
