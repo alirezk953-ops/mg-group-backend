@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import { getCapturedWhatsAppLocations } from "./whatsappService";
 import { resolveServedAreaFromCoords, resolveServedAreaFromText } from "./serviceAreas";
+import { buildVisitReceiptUrl, buildVisitMediaUrl } from "./visitReceiptToken";
 
 /**
  * المرحلة الأولى من نظام المندوب الميداني.
@@ -202,6 +203,18 @@ function serializeMerchant(merchant: any, orderCount = 0) {
   };
 }
 
+function toSecureVisitMediaUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim();
+  if (!v) return undefined;
+  if (v.startsWith("data:image/")) return v;
+  const m = v.match(/^\/uploads\/visits\/([a-zA-Z0-9._-]+)$/);
+  if (m) return buildVisitMediaUrl(m[1]);
+  // already a tokenized/media API url
+  if (v.startsWith("/api/field/visit-media/")) return v;
+  return undefined;
+}
+
 function serializeVisit(visit: any) {
   return {
     id: String(visit.id),
@@ -221,8 +234,9 @@ function serializeVisit(visit: any) {
     checkOutAccuracyM: visit.checkOutAccuracyM ?? undefined,
     distanceM: visit.distanceM ?? undefined,
     nextVisitAt: visit.nextVisitAt ? visit.nextVisitAt.toISOString() : undefined,
-    photoUrl: visit.photoUrl || undefined,
-    signatureUrl: visit.signatureUrl || undefined,
+    photoUrl: toSecureVisitMediaUrl(visit.photoUrl),
+    signatureUrl: toSecureVisitMediaUrl(visit.signatureUrl),
+    receiptUrl: buildVisitReceiptUrl(visit.clientId),
     visitedAt: visit.visitedAt.toISOString(),
     timestamp: new Date(visit.visitedAt).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" }),
   };

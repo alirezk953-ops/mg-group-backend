@@ -129,7 +129,7 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>();
   const [photoName, setPhotoName] = useState("");
   const [signatureDataUrl, setSignatureDataUrl] = useState<string | undefined>();
-  const [receipt, setReceipt] = useState<{ reference: string; merchantName: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ reference: string; merchantName: string; receiptUrl?: string } | null>(null);
   const signatureRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const [isSavedSuccessfully, setIsSavedSuccessfully] = useState(false);
@@ -301,7 +301,7 @@ export const CheckInBottomSheet: React.FC<CheckInBottomSheetProps> = ({
                 </div>
                 {receipt && (
                   <div className="mx-auto w-fit rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-                    <QRCodeSVG value={`${window.location.origin}/api/field/visit-receipt/${encodeURIComponent(receipt.reference)}`} size={112} level="M" />
+                    <QRCodeSVG value={receipt.receiptUrl ? `${window.location.origin}${receipt.receiptUrl}` : `${window.location.origin}/api/field/visit-receipt/${encodeURIComponent(receipt.reference)}`} size={112} level="M" />
                     <p className="text-[10px] font-bold text-slate-600 mt-2" dir="ltr">
                       {receipt.reference.slice(0, 42)}
                     </p>

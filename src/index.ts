@@ -58,6 +58,7 @@ import { WarrantyService } from "./warrantyService";
 import { facebookWebhookRouter } from "./api/webhook/facebook";
 import { custodyRouter, repRouter } from "./custodyRoutes";
 import { repAdminRouter } from "./repAdminRoutes";
+import { verifyVisitToken, buildVisitMediaUrl, isVisitMediaFilename } from "./visitReceiptToken";
 import { repFieldRouter } from "./repFieldRoutes";
 import { tripRouter } from "./tripRoutes";
 import { crmRouter } from "./crmRoutes";
@@ -238,7 +239,36 @@ fs.mkdirSync(path.join(uploadsRoot, "visits"), { recursive: true });
 
 app.use(express.json({ limit: "8mb" }));
 app.use("/api/crm", crmRouter);
-app.use("/uploads", express.static(uploadsRoot));
+// Block direct public access to sensitive visit media; serve via tokenized endpoint below.
+app.use("/uploads/visits", (_req: Request, res: Response) => {
+  res.status(403).json({ error: "Access denied" });
+});
+app.use("/uploads", express.static(uploadsRoot, {
+  setHeaders: (res) => {
+    // avoid stale sensitive leakage from other upload types
+    res.setHeader("X-Content-Type-Options", "nosniff");
+  },
+}));
+
+// Tokenized visit media (photo/signature) — no public directory listing or guessable path access.
+app.get("/api/field/visit-media/:token", async (req: Request, res: Response) => {
+  const verified = verifyVisitToken(String(req.params.token || ""), "visit-media");
+  if (!verified || !isVisitMediaFilename(verified.id)) {
+    return res.status(404).json({ error: "Not found" });
+  }
+  const filePath = path.join(uploadsRoot, "visits", verified.id);
+  const visitsDir = path.join(uploadsRoot, "visits");
+  const resolved = path.resolve(filePath);
+  if (!resolved.startsWith(path.resolve(visitsDir) + path.sep)) {
+    return res.status(404).json({ error: "Not found" });
+  }
+  if (!fs.existsSync(resolved)) {
+    return res.status(404).json({ error: "Not found" });
+  }
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, max-age=300");
+  return res.sendFile(resolved);
+});
 
 function safeReceiptImageSrc(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
@@ -254,10 +284,16 @@ app.use("/api/rep", repRouter);
 app.use("/api/rep-admin", repAdminRouter);
 app.use("/api/trips", tripRouter);
 // إيصال زيارة (HTML قابل للطباعة/PDF) عند مسح QR — عام (بدون تسجيل دخول)
-app.get("/api/field/visit-receipt/:clientId", async (req: Request, res: Response) => {
+app.get("/api/field/visit-receipt/:token", async (req: Request, res: Response) => {
   try {
-    const clientId = String(req.params.clientId || "").trim();
-    if (!clientId) return res.status(400).send("معرّف الزيارة غير صالح");
+    const token = String(req.params.token || "").trim();
+    const verified = verifyVisitToken(token, "visit-receipt");
+    if (!verified) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Content-Security-Policy", PRINT_HTML_CSP);
+      return res.status(404).send("<h1 style='font-family:sans-serif;text-align:center;margin-top:40px'>رابط إيصال الزيارة غير صالح أو منتهي</h1>");
+    }
+    const clientId = verified.id;
     const visit = await prisma.visit.findFirst({
       where: { clientId },
       include: { merchant: true, rep: true },
@@ -269,8 +305,16 @@ app.get("/api/field/visit-receipt/:clientId", async (req: Request, res: Response
       res.status(404).send("<h1 style='font-family:sans-serif;text-align:center;margin-top:40px'>إيصال الزيارة غير موجود</h1>");
       return;
     }
-    const safePhoto = safeReceiptImageSrc(visit.photoUrl);
-    const safeSignature = safeReceiptImageSrc((visit as any).signatureUrl);
+    const toMediaSrc = (raw: unknown): string | null => {
+      const safe = safeReceiptImageSrc(raw);
+      if (!safe) return null;
+      if (safe.startsWith("data:image/")) return safe;
+      const m = safe.match(/^\/uploads\/visits\/([a-zA-Z0-9._-]+)$/);
+      if (!m) return null;
+      return buildVisitMediaUrl(m[1]);
+    };
+    const safePhoto = toMediaSrc(visit.photoUrl);
+    const safeSignature = toMediaSrc((visit as any).signatureUrl);
     const html = `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -328,6 +372,7 @@ app.get("/api/field/visit-receipt/:clientId", async (req: Request, res: Response
 </html>`;
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Content-Security-Policy", PRINT_HTML_CSP);
+    res.setHeader("Cache-Control", "no-store");
     res.send(html);
   } catch (error: any) {
     res.status(500).send("تعذر عرض إيصال الزيارة");
