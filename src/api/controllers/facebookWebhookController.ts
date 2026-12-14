@@ -7,6 +7,7 @@ import {
 } from "../../geminiService";
 import { OrderService } from "../../orderService";
 import { replyToFacebookComment, sendMessengerText } from "../../services/facebookGraphApi";
+import { botStateClaim, botStateDelete, botStateGet, botStateSet } from "../../botStateStore";
 
 type WebhookPayload = { object?: unknown; entry?: any[] };
 type Channel = "messenger" | "comment";
@@ -54,23 +55,12 @@ interface MessengerOrderSession {
 
 const messengerOrderSessions = new Map<string, MessengerOrderSession>();
 
-function claimEvent(key: string): boolean {
-  const now = Date.now();
-  for (const [knownKey, expiresAt] of processedEvents) {
-    if (expiresAt <= now) processedEvents.delete(knownKey);
-  }
-  if (processedEvents.has(key)) return false;
-  // Bound memory under unusually high delivery volume.
-  if (processedEvents.size >= 10_000) {
-    const oldestKey = processedEvents.keys().next().value;
-    if (oldestKey) processedEvents.delete(oldestKey);
-  }
-  processedEvents.set(key, now + EVENT_DEDUPE_TTL_MS);
-  return true;
+async function claimEvent(key: string): Promise<boolean> {
+  return botStateClaim(`fb:dedupe:${key}`, "fb_dedupe", EVENT_DEDUPE_TTL_MS);
 }
 
-function releaseEvent(key: string): void {
-  processedEvents.delete(key);
+async function releaseEvent(key: string): Promise<void> {
+  await botStateDelete(`fb:dedupe:${key}`);
 }
 
 async function buildPublicInventoryContext(): Promise<string> {
@@ -118,18 +108,42 @@ async function generateReply(text: string, channel: Channel): Promise<string> {
 function cleanExpiredMessengerSessions(): void {
   const now = Date.now();
   for (const [senderId, session] of messengerOrderSessions) {
-    if (session.expiresAt <= now) messengerOrderSessions.delete(senderId);
+    if (session.expiresAt <= now) {
+      messengerOrderSessions.delete(senderId);
+      void botStateDelete(`fb:ms:${senderId}`);
+    }
   }
   while (messengerOrderSessions.size >= MAX_MESSENGER_ORDER_SESSIONS) {
     const oldestSender = messengerOrderSessions.keys().next().value;
     if (!oldestSender) break;
     messengerOrderSessions.delete(oldestSender);
+    void botStateDelete(`fb:ms:${oldestSender}`);
   }
 }
 
 function refreshMessengerSession(senderId: string, session: MessengerOrderSession): void {
   session.expiresAt = Date.now() + MESSENGER_ORDER_SESSION_TTL_MS;
   messengerOrderSessions.set(senderId, session);
+  void botStateSet(`fb:ms:${senderId}`, "fb_messenger_session", session, MESSENGER_ORDER_SESSION_TTL_MS);
+}
+
+async function getMessengerSession(senderId: string): Promise<MessengerOrderSession | null> {
+  cleanExpiredMessengerSessions();
+  const local = messengerOrderSessions.get(senderId);
+  if (local) return local;
+  const stored = await botStateGet<MessengerOrderSession>(`fb:ms:${senderId}`);
+  if (!stored) return null;
+  if (!stored.expiresAt || stored.expiresAt <= Date.now()) {
+    void botStateDelete(`fb:ms:${senderId}`);
+    return null;
+  }
+  messengerOrderSessions.set(senderId, stored);
+  return stored;
+}
+
+async function clearMessengerSession(senderId: string): Promise<void> {
+  messengerOrderSessions.delete(senderId);
+  await botStateDelete(`fb:ms:${senderId}`);
 }
 
 function nextMissingMessengerStep(session: MessengerOrderSession): MessengerOrderStep {
@@ -180,8 +194,7 @@ function normalizeMessengerDigits(text: string): string {
 }
 
 async function processMessengerOrderMessage(senderId: string, text: string): Promise<string | null> {
-  cleanExpiredMessengerSessions();
-  const existing = messengerOrderSessions.get(senderId);
+  const existing = await getMessengerSession(senderId);
   if (existing) {
     refreshMessengerSession(senderId, existing);
 
@@ -318,7 +331,7 @@ async function processMessengerOrderMessage(senderId: string, text: string): Pro
         customerPhone: oneShot.customerPhone,
         expiresAt: Date.now() + MESSENGER_ORDER_SESSION_TTL_MS,
       };
-      messengerOrderSessions.set(senderId, session);
+      refreshMessengerSession(senderId, session);
       return messengerOrderSummary(session);
     }
   }
@@ -340,7 +353,7 @@ async function processMessengerOrderMessage(senderId: string, text: string): Pro
       expiresAt: Date.now() + MESSENGER_ORDER_SESSION_TTL_MS,
     };
     session.step = nextMissingMessengerStep(session);
-    messengerOrderSessions.set(senderId, session);
+    refreshMessengerSession(senderId, session);
 
     const productLine = `✅ تمام يا فندم! تم اختيار: *${localProduct.name}* (السعر: ${localProduct.price.toLocaleString()} ج.م).\n\n`;
     return limitReply(`${productLine}${messengerOrderStepPrompt(session)}`, 1800);
@@ -391,7 +404,7 @@ async function processMessengerOrderMessage(senderId: string, text: string): Pro
     expiresAt: Date.now() + MESSENGER_ORDER_SESSION_TTL_MS,
   };
   if (session.step !== "quantity") session.step = nextMissingMessengerStep(session);
-  messengerOrderSessions.set(senderId, session);
+  refreshMessengerSession(senderId, session);
 
   const estimateUsesWholesale = requestedQuantity >= 3 && product.wholesalePrice !== null;
   const estimatedUnitPrice = estimateUsesWholesale ? product.wholesalePrice! : product.price;
@@ -418,7 +431,7 @@ async function processMessengerEvent(event: any): Promise<void> {
 
   if (referralRef) {
     const refDedupeKey = `referral:${senderId}:${referralRef}`;
-    if (!claimEvent(refDedupeKey)) return;
+    if (!(await claimEvent(refDedupeKey))) return;
     try {
       const productIdMatch = referralRef.match(/^(?:product|منتج)[_\-:]?(\d+)$/i);
       if (productIdMatch) {
@@ -473,7 +486,7 @@ async function processMessengerEvent(event: any): Promise<void> {
 
   const messageId = typeof event.message.mid === "string" ? event.message.mid : "";
   const dedupeKey = messageId ? `message:${messageId}` : "";
-  if (dedupeKey && !claimEvent(dedupeKey)) return;
+  if (dedupeKey && !(await claimEvent(dedupeKey))) return;
 
   // ══════════════════════════════════════════════════════════════
   // فحص رسالة منتج مباشرة (منتج:5)
@@ -485,7 +498,7 @@ async function processMessengerEvent(event: any): Promise<void> {
       where: { id: productId, isActive: true },
     });
     const msgDedupeKey = messageId ? `message:${messageId}` : "";
-    if (msgDedupeKey) claimEvent(msgDedupeKey);
+    if (msgDedupeKey) await claimEvent(msgDedupeKey);
     if (product && product.stock > 0) {
       const warrantyLine = product.warrantyMonths
         ? `🛡️ ضمان: *${product.warrantyMonths} شهر* معتمد\n`
@@ -515,7 +528,7 @@ async function processMessengerEvent(event: any): Promise<void> {
     const reply = orderReply ?? await generateReply(text, "messenger");
     await sendMessengerText(event.sender.id, reply);
   } catch (error) {
-    if (dedupeKey) releaseEvent(dedupeKey);
+    if (dedupeKey) await releaseEvent(dedupeKey);
     console.error("Facebook Messenger auto-reply failed", {
       errorName: error instanceof Error ? error.name : "UnknownError",
     });
@@ -548,12 +561,12 @@ async function processFeedComment(entry: any, change: any): Promise<void> {
   }
 
   const dedupeKey = `comment:${commentId}`;
-  if (!claimEvent(dedupeKey)) return;
+  if (!(await claimEvent(dedupeKey))) return;
   try {
     const reply = await generateReply(text, "comment");
     await replyToFacebookComment(commentId, reply);
   } catch (error) {
-    releaseEvent(dedupeKey);
+    await releaseEvent(dedupeKey);
     console.error("Facebook comment auto-reply failed", {
       errorName: error instanceof Error ? error.name : "UnknownError",
     });

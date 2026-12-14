@@ -676,3 +676,18 @@ model TripLoadingItem {
   @@index([productId])
   @@map("trip_loading_items")
 }
+
+
+/// 05-P: durable bot session/dedupe state with TTL (survives restart / multi-instance)
+model BotSessionState {
+  id        String   @id
+  kind      String
+  payload   Json?
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([kind, expiresAt])
+  @@index([expiresAt])
+  @@map("bot_session_state")
+}

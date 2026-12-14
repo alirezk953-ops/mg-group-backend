@@ -7,6 +7,7 @@ import qrcode from "qrcode-terminal";
 import fs from "fs";
 import path from "path";
 import prisma from "./prisma";
+import { botStateGet, botStateSet, botStateDelete } from "./botStateStore";
 import {
   askGeminiWithIntent,
   extractOrderFromFreeText,
@@ -210,11 +211,32 @@ const lastAiRequest = new Map<string, number>();
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_WHATSAPP_SESSIONS = 5_000;
 
+function persistWASession(phone: string, session: WhatsAppSession) {
+  void botStateSet(`wa:sess:${phone}`, "wa_session", session, SESSION_TTL_MS);
+}
+
+function proxiedWASession(phone: string, session: WhatsAppSession): WhatsAppSession {
+  const proxied = new Proxy(session, {
+    set(target, prop, value) {
+      (target as any)[prop] = value;
+      persistWASession(phone, target);
+      return true;
+    },
+    deleteProperty(target, prop) {
+      delete (target as any)[prop];
+      persistWASession(phone, target);
+      return true;
+    },
+  });
+  return proxied;
+}
+
 function sweepWhatsAppMemory(): void {
   const now = Date.now();
   for (const [phone, session] of whatsappSessions) {
     if (now - session.lastActivity > SESSION_TTL_MS) {
       whatsappSessions.delete(phone);
+      void botStateDelete(`wa:sess:${phone}`);
     }
   }
   for (const [phone, lastRequest] of lastAiRequest) {
@@ -237,23 +259,27 @@ function sweepWhatsAppMemory(): void {
 const sessionSweepTimer = setInterval(sweepWhatsAppMemory, 5 * 60 * 1000);
 sessionSweepTimer.unref();
 
-function getWASession(phone: string): WhatsAppSession {
+async function getWASession(phone: string): Promise<WhatsAppSession> {
   const now = Date.now();
   const session = whatsappSessions.get(phone);
-  // انتهاء صلاحية الجلسة تلقائياً بعد 30 دقيقة خمول
-  if (!session || (now - session.lastActivity > SESSION_TTL_MS)) {
-    const newSession: WhatsAppSession = {
-      step: "IDLE",
-      lastActivity: now,
-    };
-    whatsappSessions.set(phone, newSession);
-    return newSession;
+  if (session && (now - session.lastActivity <= SESSION_TTL_MS)) {
+    session.lastActivity = now;
+    persistWASession(phone, session);
+    return session;
   }
-  session.lastActivity = now;
-  return session;
+  const stored = await botStateGet<WhatsAppSession>(`wa:sess:${phone}`);
+  if (stored && typeof stored === "object" && (now - Number((stored as any).lastActivity || 0) <= SESSION_TTL_MS)) {
+    const revived = proxiedWASession(phone, { ...stored, lastActivity: now } as WhatsAppSession);
+    whatsappSessions.set(phone, revived);
+    persistWASession(phone, revived);
+    return revived;
+  }
+  const newSession = proxiedWASession(phone, { step: "IDLE", lastActivity: now });
+  whatsappSessions.set(phone, newSession);
+  persistWASession(phone, newSession);
+  return newSession;
 }
 
-// دالة مركزية لإنشاء الأوردر وإرسال إيصال التأكيد في الواتساب
 async function createAndConfirmWAOrder(
   sock: any,
   senderJid: string,
@@ -329,7 +355,7 @@ const PAGE_SIZE = 8; // عدد المنتجات في كل صفحة
 
 async function sendNumberedMenu(sock: any, senderJid: string, introTitle?: string, page = 0): Promise<boolean> {
   const senderPhone = senderJid.replace("@s.whatsapp.net", "");
-  const session = getWASession(senderPhone);
+  const session = await getWASession(senderPhone);
 
   // جلب كل المنتجات مرة واحدة وتخزينها في الجلسة (لتفادي DB calls متكررة)
   if (!session.allProducts || page === 0) {
@@ -1222,7 +1248,7 @@ export async function connectToWhatsApp(force = false) {
 
               // إذا كانت في محادثة خاصة (بين عميل/تاجر/مندوب والبوت):
               if (!isGroup) {
-                const session = getWASession(senderPhone);
+                const session = await getWASession(senderPhone);
                 session.lastActivity = Date.now();
 
                 // لو العميل كان في مرحلة إدخال العنوان لطلب منتج:
@@ -1394,7 +1420,7 @@ export async function connectToWhatsApp(force = false) {
           }
           processingSenders.add(senderPhone);
 
-          const session = getWASession(senderPhone);
+          const session = await getWASession(senderPhone);
 
         // ══════════════════════════════════════════════════════════════
         // 0. أمر إعادة تشغيل البوت / إيقاف الدعم البشري (/bot_on أو /reset)

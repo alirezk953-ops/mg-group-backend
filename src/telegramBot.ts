@@ -2,6 +2,7 @@ import { Telegraf, Markup } from "telegraf";
 import prisma from "./prisma";
 import { isMessagingBotsEnabled } from "./env";
 import { askGeminiWithIntent } from "./geminiService";
+import { botStateGet, botStateSet } from "./botStateStore";
 import { OrderService } from "./orderService";
 import { setCustomerHumanHandover, sendWhatsAppTextMessage } from "./whatsappService";
 
@@ -103,7 +104,7 @@ export function initTelegramBot(): Telegraf<any> | null {
   });
 
   // جلسات المستخدمين المؤقتة
-  const userSessions = new Map<number, {
+  type TgSession = {
     step: "IDLE" | "AWAITING_NAME" | "AWAITING_PHONE" | "AWAITING_ADDRESS" | "AWAITING_QUANTITY" | "AWAITING_ORDER_LOOKUP_OTP";
     selectedProductId?: number;
     quantity?: number;
@@ -116,13 +117,34 @@ export function initTelegramBot(): Telegraf<any> | null {
     lookupOtpAttempts?: number;
     verifiedLookupPhone?: string;
     verifiedLookupUntil?: number;
-  }>();
+  };
+  const userSessions = new Map<number, TgSession>();
+  const TG_SESSION_TTL_MS = 30 * 60 * 1000;
 
-  function getSession(chatId: number) {
-    if (!userSessions.has(chatId)) {
-      userSessions.set(chatId, { step: "IDLE" });
-    }
-    return userSessions.get(chatId)!;
+  function persistTgSession(chatId: number, session: TgSession) {
+    void botStateSet(`tg:sess:${chatId}`, "tg_session", session, TG_SESSION_TTL_MS);
+  }
+
+  async function getSession(chatId: number): Promise<TgSession> {
+    const existing = userSessions.get(chatId);
+    if (existing) return existing;
+    const stored = await botStateGet<TgSession>(`tg:sess:${chatId}`);
+    const session: TgSession = stored && typeof stored === "object" ? { step: "IDLE", ...stored } : { step: "IDLE" };
+    const proxied = new Proxy(session, {
+      set(target, prop, value) {
+        (target as any)[prop] = value;
+        persistTgSession(chatId, target);
+        return true;
+      },
+      deleteProperty(target, prop) {
+        delete (target as any)[prop];
+        persistTgSession(chatId, target);
+        return true;
+      },
+    });
+    userSessions.set(chatId, proxied);
+    persistTgSession(chatId, session);
+    return proxied;
   }
 
   // أمر البداية /start
@@ -351,7 +373,7 @@ export function initTelegramBot(): Telegraf<any> | null {
       return ctx.reply("عذراً، هذا المنتج غير متاح حالياً أو نفد من المخزون.");
     }
 
-    const session = getSession(ctx.chat!.id);
+    const session = await getSession(ctx.chat!.id);
     session.selectedProductId = productId;
     session.step = "AWAITING_QUANTITY";
 
@@ -380,7 +402,7 @@ export function initTelegramBot(): Telegraf<any> | null {
     await ctx.answerCbQuery();
     const productId = Number(ctx.match[1]);
     const quantity = Number(ctx.match[2]);
-    const session = getSession(ctx.chat!.id);
+    const session = await getSession(ctx.chat!.id);
 
     const product = await prisma.product.findUnique({ where: { id: productId } });
     if (!product || product.stock < quantity) {
@@ -400,7 +422,7 @@ export function initTelegramBot(): Telegraf<any> | null {
   // إلغاء الطلب من الأزرار
   bot.action("cancel_order", async (ctx) => {
     await ctx.answerCbQuery();
-    const session = getSession(ctx.chat!.id);
+    const session = await getSession(ctx.chat!.id);
     session.step = "IDLE";
     session.selectedProductId = undefined;
     session.quantity = undefined;
@@ -410,7 +432,7 @@ export function initTelegramBot(): Telegraf<any> | null {
   // تأكيد وحفظ الطلب نهائياً
   bot.action("confirm_order", async (ctx) => {
     await ctx.answerCbQuery();
-    const session = getSession(ctx.chat!.id);
+    const session = await getSession(ctx.chat!.id);
 
     if (!session.selectedProductId || !session.customerName || !session.customerPhone || !session.customerAddress) {
       return ctx.reply("⚠️ جلسة الطلب غير مكتملة، يرجى البدء من جديد عبر زر '📦 طلب جديد'.");
@@ -455,7 +477,7 @@ export function initTelegramBot(): Telegraf<any> | null {
   // عرض الطلبات السابقة للمستخدم
   bot.hears("📋 طلباتي السابقة", async (ctx) => {
     await ctx.reply("من فضلك أدخل رقم هاتفك المسجل (مثال: 01012345678):");
-    const session = getSession(ctx.chat.id);
+    const session = await getSession(ctx.chat.id);
     session.step = "AWAITING_PHONE";
   });
 
@@ -467,7 +489,7 @@ export function initTelegramBot(): Telegraf<any> | null {
   // معالجة الرسائل النصية
   bot.on("text", async (ctx) => {
     const text = ctx.message.text.trim();
-    const session = getSession(ctx.chat.id);
+    const session = await getSession(ctx.chat.id);
 
     // إلغاء العملية إذا كتب العميل إلغاء
     if (text === "إلغاء" || text === "الغاء" || text === "/cancel") {
