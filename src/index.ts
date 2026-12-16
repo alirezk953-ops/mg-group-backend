@@ -67,6 +67,8 @@ import { crmRouter } from "./crmRoutes";
 // public fallback secret that would allow token forgery.
 assertJwtSecret();
 
+const ah = (fn: any) => (req: any, res: any, next: any) => Promise.resolve(fn(req, res, next)).catch(next);
+
 const app = express();
 
 function getBotsHealthSummary() {
@@ -251,7 +253,7 @@ app.use("/uploads", express.static(uploadsRoot, {
 }));
 
 // Tokenized visit media (photo/signature) — no public directory listing or guessable path access.
-app.get("/api/field/visit-media/:token", async (req: Request, res: Response) => {
+app.get("/api/field/visit-media/:token", ah(async (req: Request, res: Response) => {
   const verified = verifyVisitToken(String(req.params.token || ""), "visit-media");
   if (!verified || !isVisitMediaFilename(verified.id)) {
     return res.status(404).json({ error: "Not found" });
@@ -268,7 +270,7 @@ app.get("/api/field/visit-media/:token", async (req: Request, res: Response) => 
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "private, max-age=300");
   return res.sendFile(resolved);
-});
+}));
 
 function safeReceiptImageSrc(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
