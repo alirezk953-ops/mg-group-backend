@@ -1,4 +1,5 @@
-﻿import { useEffect, useState, lazy, Suspense } from "react";
+﻿import { repAdminApi } from "../services/repAdminApi";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { Smartphone, Settings } from "lucide-react";
 import type { Staff } from "../../types";
 import StaffTab from "../../StaffTab";
@@ -20,6 +21,35 @@ interface PreviewRep {
   isOnline: boolean;
 }
 
+
+function MaintenanceCleanupCard() {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<string>("");
+  const run = async (label: string, targets: any) => {
+    if (!window.confirm("تأكيد تنظيف بيانات الاختبار المحددة؟ لا يمكن التراجع.")) return;
+    setBusy(label); setResult("");
+    try {
+      const r = await repAdminApi.maintenanceCleanup(targets);
+      setResult(JSON.stringify((r as any).result ?? r));
+    } catch (e: any) {
+      setResult(e?.message || "فشل التنفيذ");
+    } finally { setBusy(null); }
+  };
+  return (
+    <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div>
+        <h4 className="text-sm font-black text-white">صيانة / تنظيف بيانات الاختبار (ADMIN)</h4>
+        <p className="text-[11px] text-slate-400 mt-1">يحذف فقط السجلات التجريبية المعلّمة (__...) أو جلسات البوت المنتهية. لا يحذف بيانات تشغيل حقيقية.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button disabled={!!busy} onClick={() => run("bot", { expiredBotSessions: true })} className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-white disabled:opacity-50">{busy==="bot"?"جارٍ..." : "حذف جلسات البوت المنتهية"}</button>
+        <button disabled={!!busy} onClick={() => run("visits", { testVisits: true })} className="px-3 py-2 rounded-xl bg-amber-900/40 border border-amber-700/50 text-xs font-bold text-amber-200 disabled:opacity-50">{busy==="visits"?"جارٍ..." : "حذف زيارات الاختبار (__)"}</button>
+        <button disabled={!!busy} onClick={() => run("loads", { testCustodyLoads: true })} className="px-3 py-2 rounded-xl bg-rose-900/40 border border-rose-700/50 text-xs font-bold text-rose-200 disabled:opacity-50">{busy==="loads"?"جارٍ..." : "حذف حمولات اختبار غير مؤكدة"}</button>
+      </div>
+      {result && <pre className="text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3 whitespace-pre-wrap" dir="ltr">{result}</pre>}
+    </div>
+  );
+}
 export function RepsUnifiedHubPage({ currentRole }: RepsUnifiedHubPageProps) {
   const [previewReps, setPreviewReps] = useState<PreviewRep[]>([]);
   const [selectedPreviewRep, setSelectedPreviewRep] = useState<number | "">("");
@@ -163,6 +193,12 @@ export function RepsUnifiedHubPage({ currentRole }: RepsUnifiedHubPageProps) {
               </div>
             </div>
           )}
+        </div>
+      </section>
+
+      <section className="max-w-[1700px] mx-auto mt-6">
+        <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-4 sm:p-5">
+          <MaintenanceCleanupCard />
         </div>
       </section>
     </div>

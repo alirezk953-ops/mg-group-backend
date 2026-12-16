@@ -298,4 +298,10 @@ export const repAdminApi = {
 
   updateRepOrderStatus: (id: number, status: "PENDING" | "COMPLETED") =>
     request<{ success: boolean }>(`/rep-orders/${id}/status`, jsonInit("PATCH", { status })),
+
+  deleteVisit: (id: number) =>
+    request<{ success: boolean }>(`/visits/${id}`, { method: "DELETE" }),
+
+  maintenanceCleanup: (targets: { expiredBotSessions?: boolean; testVisits?: boolean; testCustodyLoads?: boolean }) =>
+    request<{ success: boolean; result: any }>(`/maintenance/cleanup`, jsonInit("POST", { confirm: "CLEANUP_TEST_DATA", targets })),
 };

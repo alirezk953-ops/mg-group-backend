@@ -1644,3 +1644,97 @@ repAdminRouter.patch(
     }
   }
 );
+
+
+// ADMIN-only: delete a visit (for test/erroneous records). Does not touch stock/custody.
+repAdminRouter.delete(
+  "/visits/:id",
+  authMiddleware,
+  requireRole(["ADMIN"]),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "معرّف الزيارة غير صالح" });
+      const existing = await prisma.visit.findUnique({ where: { id }, include: { merchant: { select: { businessName: true } }, rep: { select: { name: true } } } });
+      if (!existing) return res.status(404).json({ error: "الزيارة غير موجودة" });
+      await prisma.visit.delete({ where: { id } });
+      try {
+        await prisma.auditLog.create({ data: { action: "DELETE_VISIT", entityType: "visit", entityId: id, performedById: req.user?.id ?? null, details: { clientId: existing.clientId, merchant: existing.merchant?.businessName, rep: existing.rep?.name } } });
+      } catch {}
+      return res.json({ success: true });
+    } catch (error: any) {
+      console.error("repAdminRouter delete visit error:", error);
+      return res.status(500).json({ error: "تعذر حذف الزيارة" });
+    }
+  }
+);
+
+// ADMIN-only: safe cleanup for test/experimental data. Requires explicit confirm.
+repAdminRouter.post(
+  "/maintenance/cleanup",
+  authMiddleware,
+  requireRole(["ADMIN"]),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const confirm = String(req.body?.confirm || "");
+      if (confirm !== "CLEANUP_TEST_DATA") {
+        return res.status(400).json({ error: "أرسل confirm=CLEANUP_TEST_DATA للتأكيد" });
+      }
+      const targets = req.body?.targets && typeof req.body.targets === "object" ? req.body.targets : {};
+      const result: Record<string, any> = {};
+
+      if (targets.expiredBotSessions === true) {
+        const r = await (prisma as any).botSessionState.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+        result.expiredBotSessions = r.count;
+      }
+
+      if (targets.testVisits === true) {
+        // only clearly marked test visits
+        const testVisits = await prisma.visit.findMany({
+          where: { OR: [
+            { clientId: { startsWith: "__" } },
+            { merchant: { is: { businessName: { startsWith: "__" } } } },
+            { rep: { is: { name: { startsWith: "__" } } } },
+          ] },
+          select: { id: true },
+        });
+        const ids = testVisits.map(v => v.id);
+        if (ids.length) await prisma.visit.deleteMany({ where: { id: { in: ids } } });
+        result.testVisits = ids.length;
+      }
+
+      if (targets.testCustodyLoads === true) {
+        // SAFE ONLY: pending/unconfirmed loads with NO ledger movements and test-marked rep name
+        const candidates = await prisma.repLoad.findMany({
+          where: { rep: { is: { name: { startsWith: "__" } } } },
+          select: { id: true, status: true },
+        });
+        const deletable: any[] = [];
+        for (const c of candidates) {
+          const moves = await prisma.custodyLedger.count({ where: { loadId: c.id } });
+          if (moves === 0 && String(c.status || "").toLowerCase() !== "confirmed") deletable.push(c);
+        }
+        let deleted = 0;
+        let skipped = 0;
+        for (const load of deletable) {
+          try {
+            await prisma.repLoad.delete({ where: { id: load.id } });
+            deleted++;
+          } catch (e) {
+            skipped++;
+          }
+        }
+        result.testCustodyLoads = { deleted, skipped: (candidates.length - deletable.length) + skipped, candidates: candidates.length };
+      }
+
+      try {
+        await prisma.auditLog.create({ data: { action: "ADMIN_MAINTENANCE_CLEANUP", entityType: "maintenance", entityId: 0, performedById: req.user?.id ?? null, details: { targets, result } } });
+      } catch {}
+
+      return res.json({ success: true, result });
+    } catch (error: any) {
+      console.error("repAdminRouter maintenance cleanup error:", error);
+      return res.status(500).json({ error: "تعذر تنفيذ التنظيف" });
+    }
+  }
+);
