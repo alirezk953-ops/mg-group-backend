@@ -1,8 +1,21 @@
-﻿import React, { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Users, UserPlus, Shield, Trash2, Edit3, CheckCircle2, AlertCircle } from "lucide-react";
 import type { Staff } from "./types";
 
 const API_BASE_URL = "/api";
+
+function authHeaders(extra?: Record<string, string>) {
+  const token = localStorage.getItem("erp_token");
+  return {
+    ...(extra || {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function readApiError(res: Response, fallback: string) {
+  const data = await res.json().catch(() => ({} as any));
+  return (data && (data.error || data.message)) || fallback;
+}
 
 export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }) {
   const [staffList, setStaffList] = useState<Staff[]>([]);
@@ -17,11 +30,17 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
 
   const fetchStaff = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/staff`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
-      if (res.ok) {
-        const data = await res.json();
-        setStaffList(data);
+      const res = await fetch(`${API_BASE_URL}/staff`, { headers: authHeaders() });
+      if (res.status === 401) {
+        setMsg({ text: "انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.", type: "error" });
+        return;
       }
+      if (!res.ok) {
+        console.warn("fetchStaff failed", res.status);
+        return;
+      }
+      const data = await res.json().catch(() => []);
+      setStaffList(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -35,6 +54,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!username.trim() || !name.trim()) {
       setMsg({ text: "اسم المستخدم والاسم الكامل مطلوبان", type: "error" });
       return;
@@ -50,6 +70,10 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
       setMsg({ text: "رمز الدخول الجديد يجب أن يكون 4 أحرف على الأقل", type: "error" });
       return;
     }
+    if (editingId !== null && (!Number.isInteger(editingId) || editingId <= 0)) {
+      setMsg({ text: "معرّف الموظف غير صالح", type: "error" });
+      return;
+    }
 
     setSubmitting(true);
     setMsg(null);
@@ -60,7 +84,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
 
       const res = await fetch(url, {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           username: username.trim(),
           name: name.trim(),
@@ -79,13 +103,14 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
         setPin("");
         setRole("EMPLOYEE");
         setEditingId(null);
-        fetchStaff();
+        await fetchStaff();
+      } else if (res.status === 401) {
+        setMsg({ text: "انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.", type: "error" });
       } else {
-        const data = await res.json();
-        setMsg({ text: data.error || "فشل حفظ المستخدم", type: "error" });
+        setMsg({ text: await readApiError(res, "فشل حفظ المستخدم"), type: "error" });
       }
     } catch (err: any) {
-      setMsg({ text: "خطأ: " + err.message, type: "error" });
+      setMsg({ text: "خطأ: " + (err?.message || "تعذر الاتصال"), type: "error" });
     } finally {
       setSubmitting(false);
     }
@@ -96,18 +121,25 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
       alert("عذراً، المدير العام (Admin) فقط هو من يملك صلاحية حذف المستخدمين!");
       return;
     }
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (submitting) return;
 
     if (!confirm("هل أنت متأكد من حذف هذا المستخدم؟")) return;
 
+    setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/staff/${id}`, { method: "DELETE" });
+      const res = await fetch(`${API_BASE_URL}/staff/${id}`, { method: "DELETE", headers: authHeaders() });
       if (res.ok) {
-        fetchStaff();
+        await fetchStaff();
+      } else if (res.status === 401) {
+        setMsg({ text: "انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.", type: "error" });
       } else {
-        alert("فشل حذف المستخدم");
+        setMsg({ text: await readApiError(res, "فشل حذف المستخدم"), type: "error" });
       }
     } catch (err: any) {
-      alert(err.message);
+      setMsg({ text: "خطأ: " + (err?.message || "تعذر الاتصال"), type: "error" });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -300,7 +332,7 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
                         </button>
                         <button
                           onClick={() => handleDelete(s.id)}
-                          disabled={currentRole !== "ADMIN" || s.username === "admin"}
+                          disabled={currentRole !== "ADMIN" || s.username === "admin" || submitting}
                           className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 transition-colors disabled:opacity-30"
                           title="حذف المستخدم"
                         >
@@ -318,4 +350,3 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
     </div>
   );
 }
-

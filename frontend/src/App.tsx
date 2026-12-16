@@ -135,11 +135,14 @@ export default function App() {
 
   // جلب الطلبات
   const fetchOrders = async () => {
+    const token = localStorage.getItem("erp_token");
+    if (!token) return;
     try {
       const response = await fetch(`${API_BASE_URL}/orders`);
+      if (response.status === 401) return; // apiClient clears session + dispatches auth:expired
       if (response.ok) {
         const data = await response.json();
-        setOrders(data);
+        setOrders(Array.isArray(data) ? data : []);
       }
     } catch (error) {
       console.error("خطأ في الاتصال بالـ Backend لجلب الطلبات:", error);
@@ -148,11 +151,14 @@ export default function App() {
 
   // جلب المنتجات
   const fetchProducts = async () => {
+    const token = localStorage.getItem("erp_token");
+    if (!token) return;
     try {
       const response = await fetch(`${API_BASE_URL}/products`);
+      if (response.status === 401) return;
       if (response.ok) {
         const data = await response.json();
-        setProducts(data);
+        setProducts(Array.isArray(data) ? data : []);
       }
     } catch (error) {
       console.error("خطأ في الاتصال بالـ Backend لجلب المنتجات:", error);
