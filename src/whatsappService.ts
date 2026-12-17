@@ -42,7 +42,40 @@ let socketUsable = false;
 // بنوقف إعادة المحاولة التلقائية ونطلب من الأدمن إعادة الربط من اللوحة،
 // عشان مايحصلش reconnect storm يستهلك السيرفر ويتم رفضنا من واتساب.
 let requiresManualRelink = false;
+let autoRelinkAttempts = 0;
 const AUTH_DIR = process.env.AUTH_FOLDER || "auth_info_baileys";
+
+/**
+ * Clears Baileys auth state files WITHOUT deleting AUTH_DIR itself.
+ * AUTH_DIR is often a Docker bind mount (./auth_info_baileys); rmdir on the
+ * mount point fails with EACCES on Windows/Docker Desktop, which previously
+ * blocked relinking completely (no QR and pairing code always failed).
+ */
+function clearAuthFolder(): { ok: boolean; error?: string } {
+  try {
+    if (!fs.existsSync(AUTH_DIR)) return { ok: true };
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(AUTH_DIR);
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+    const failed: string[] = [];
+    for (const name of entries) {
+      try {
+        fs.rmSync(path.join(AUTH_DIR, name), { recursive: true, force: true });
+      } catch {
+        failed.push(name);
+      }
+    }
+    if (failed.length > 0) {
+      return { ok: false, error: `تعذر حذف ملفات: ${failed.slice(0, 5).join(", ")}` };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
 
 function scheduleWhatsAppReconnect(statusCode?: number): void {
   // loggedOut/401 and connectionReplaced/440 require operator action and
@@ -1083,25 +1116,21 @@ export async function requestPairingCode(phoneNumber: string): Promise<PairingRe
       await delayMs(400);
 
       if (sessionWasCancelled) {
-        try {
-          if (fs.existsSync(AUTH_DIR)) {
-            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-          }
-          console.log("🧹 تم مسح جلسة الواتساب القديمة قبل إعادة الربط");
-        } catch (cleanupError) {
-          console.error(
-            "تعذر مسح جلسة الواتساب القديمة:",
-            cleanupError instanceof Error ? cleanupError.message : cleanupError
-          );
+        const cleanup = clearAuthFolder();
+        if (!cleanup.ok) {
+          console.error("تعذر مسح جلسة الواتساب القديمة:", cleanup.error);
+          requiresManualRelink = true;
           return {
             success: false,
             reason: "SESSION_RELINK_REQUIRED",
-            error: "تعذر مسح جلسة الواتساب القديمة. أوقف الحاوية/السيرفر وأعد المحاولة.",
+            error: "تعذر مسح ملفات جلسة واتساب القديمة. أعد المحاولة أو استخدم مسح QR.",
           };
         }
+        console.log("🧹 تم مسح جلسة الواتساب القديمة قبل إعادة الربط");
         requiresManualRelink = false;
         lastDisconnectCode = null;
         lastConnectionError = null;
+        autoRelinkAttempts = 0;
       }
 
       console.log("🔄 تهيئة اتصال جديد قبل طلب كود الاقتران");
@@ -1215,6 +1244,8 @@ export async function connectToWhatsApp(force = false) {
     socketUsable = true;
 
     sock.ev.on("connection.update", (update) => {
+      // Ignore events from a socket that was already replaced/ended.
+      if (waSock !== sock) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -1248,16 +1279,46 @@ export async function connectToWhatsApp(force = false) {
         // التلقائية بالجلسة القديمة بترجع 401 كل مرة وتعمل reconnect storm،
         // لذلك بنوقف المحاولات ونطلب من الأدمن إعادة الربط بكود اقتران.
         if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-          lastConnectionError = "تم إلغاء ربط واتساب من الموبايل. أعد الربط من: واتساب → كود الاقتران.";
-          if (requiresManualRelink) return;
-          requiresManualRelink = true;
+          lastConnectionError = "تم إلغاء ربط واتساب من الموبايل. جاري تجهيز جلسة جديدة...";
           if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
           }
-          console.error(
-            "⛔ تم إلغاء ربط الواتساب (401). أوقفت إعادة المحاولة التلقائية — أعد الربط من لوحة التحكم: واتساب → كود الاقتران."
+          if (requiresManualRelink) return;
+
+          // بدل التوقف الكامل (اللي كان يخلي QR مش موجود وكود الاقتران يفشل)،
+          // امسح ملفات الجلسة القديمة وافتح جلسة جديدة مرة/مرتين لإظهار QR تلقائياً.
+          if (autoRelinkAttempts >= 2) {
+            requiresManualRelink = true;
+            console.error(
+              "⛔ تم إلغاء ربط الواتساب (401) أكثر من مرة. أوقفت إعادة المحاولة التلقائية — أعد الربط من لوحة التحكم: واتساب."
+            );
+            return;
+          }
+          autoRelinkAttempts++;
+          requiresManualRelink = true;
+          waSock = null;
+          socketUsable = false;
+          currentQR = null;
+          currentPairingCode = null;
+          console.log(
+            "🧹 تم إلغاء ربط الواتساب (401) — جاري مسح الجلسة القديمة وفتح جلسة جديدة لإظهار QR..."
           );
+          setTimeout(() => {
+            // لو بدأ مسار آخر إعادة اتصال بالفعل، لا نكرر.
+            if (waSock) return;
+            const cleanup = clearAuthFolder();
+            if (!cleanup.ok) {
+              lastConnectionError = cleanup.error || "تعذر مسح ملفات جلسة الواتساب القديمة";
+              console.error("⛔ تعذر مسح جلسة الواتساب القديمة:", cleanup.error);
+              return;
+            }
+            requiresManualRelink = false;
+            lastDisconnectCode = null;
+            lastConnectionError = null;
+            console.log("🔄 إعادة تهيئة اتصال واتساب جديد بعد مسح الجلسة القديمة");
+            void connectToWhatsApp(true);
+          }, 1200);
           return;
         } else {
           scheduleWhatsAppReconnect(statusCode);
@@ -1266,6 +1327,7 @@ export async function connectToWhatsApp(force = false) {
         isConnected = true;
         socketUsable = true;
         reconnectAttempt = 0;
+        autoRelinkAttempts = 0;
         requiresManualRelink = false;
         lastDisconnectCode = null;
         lastConnectionError = null;
@@ -1275,7 +1337,9 @@ export async function connectToWhatsApp(force = false) {
       }
     });
 
-    sock.ev.on("creds.update", saveCreds);
+    sock.ev.on("creds.update", () => {
+      if (waSock === sock) void saveCreds();
+    });
 
     // استقبال ومعالجة رسائل الواتساب بنظام القوائم المرقمة والذكاء الاصطناعي
     sock.ev.on("messages.upsert", async ({ messages, type }) => {

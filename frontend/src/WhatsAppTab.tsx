@@ -307,6 +307,16 @@ export default function WhatsAppTab() {
                       </div>
                     )}
 
+                    {status.qr && !pairingCode && (
+                      <button
+                        type="button"
+                        onClick={() => setMethod("qr")}
+                        className="w-full p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold text-center hover:bg-emerald-500/20 transition-all"
+                      >
+                        ✅ رمز QR جاهز الآن — اضغط هنا لعرضه ومسحه من الموبايل
+                      </button>
+                    )}
+
                     <form onSubmit={handleRequestPairingCode} className="space-y-2">
                       <label className="block text-xs font-bold text-slate-300">
                         رقم هاتف الواتساب (مثال: 01221584153 أو 201221584153):
