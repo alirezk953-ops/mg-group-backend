@@ -36,6 +36,48 @@ export const MerchantsZonesPage: React.FC = () => {
   const [selectedSubZone, setSelectedSubZone] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [onlyWhatsAppReview, setOnlyWhatsAppReview] = useState<boolean>(false);
+  const [routeReps, setRouteReps] = useState<any[]>([]);
+  const [routeRepId, setRouteRepId] = useState<string>("");
+  const [addingToRoute, setAddingToRoute] = useState(false);
+
+  const loadRouteReps = useCallback(async () => {
+    if (routeReps.length > 0) return;
+    try {
+      const reps = await repAdminApi.reps();
+      setRouteReps(Array.isArray(reps) ? reps : []);
+    } catch (e) {
+      console.error(e);
+    }
+  }, [routeReps.length]);
+
+  const handleAddToTodayRoute = async () => {
+    const merchant = merchants.find((m) => m.id === selectedMerchantId);
+    if (!merchant) { toast.error("اختر معرضاً أولاً"); return; }
+    const repId = Number(routeRepId);
+    if (!Number.isInteger(repId) || repId <= 0) { toast.error("اختر المندوب أولاً"); return; }
+    setAddingToRoute(true);
+    try {
+      const date = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+      const routeRes: any = await repAdminApi.getRoute(repId, date);
+      const existing = routeRes?.route || null;
+      if (existing) {
+        const items = (existing.items || []).map((it: any) => ({ merchantId: Number(it.merchantId), note: it.note || "" }));
+        if (items.some((it: any) => it.merchantId === Number(merchant.id))) {
+          toast.info("المعرض موجود بالفعل في خط سير هذا المندوب اليوم");
+          return;
+        }
+        items.push({ merchantId: Number(merchant.id), note: "" });
+        await repAdminApi.updateRoute(existing.id, { items });
+      } else {
+        await repAdminApi.saveRoute({ repId, date, title: `خط سير ${date}`, merchantIds: [Number(merchant.id)] });
+      }
+      toast.success(`تمت إضافة "${(merchant as any).businessName || (merchant as any).name || 'المعرض'}" إلى خط سير اليوم`);
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر إضافة المعرض إلى خط السير");
+    } finally {
+      setAddingToRoute(false);
+    }
+  };
 
   // Interaction States
   const [hoveredMerchantId, setHoveredMerchantId] = useState<string | null>(null);
@@ -409,6 +451,42 @@ export const MerchantsZonesPage: React.FC = () => {
               حرّك الماوس فوق أي تاجر لإبرازه على الخريطة
             </span>
           </div>
+
+          {selectedMerchantId && (() => {
+            const selected = merchants.find((m) => m.id === selectedMerchantId);
+            if (!selected) return null;
+            return (
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-slate-800 truncate">{(selected as any).businessName || (selected as any).name || "معرض"}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{(selected as any).zoneName || (selected as any).area || (selected as any).city || "بدون منطقة"}{(selected as any).phone ? ` • ${(selected as any).phone}` : ""}</div>
+                  </div>
+                  <span className="text-[10px] px-2 py-1 rounded-full bg-slate-100 text-slate-600">{(selected as any).status || "—"}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={routeRepId}
+                    onFocus={loadRouteReps}
+                    onChange={(e) => setRouteRepId(e.target.value)}
+                    className="px-3 py-2 rounded-xl text-xs bg-white border border-slate-200 text-slate-700"
+                  >
+                    <option value="">اختر مندوباً لخط سير اليوم...</option>
+                    {routeReps.map((r: any) => <option key={r.id} value={r.id}>{r.name || r.username || `#${r.id}`}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={addingToRoute || !routeRepId}
+                    onClick={handleAddToTodayRoute}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {addingToRoute ? "جارٍ الإضافة..." : "إضافة لخط سير اليوم"}
+                  </button>
+                  <span className="text-[10px] text-slate-400">يضيف المعرض لخط سير تاريخ اليوم (القاهرة) للمندوب المختار.</span>
+                </div>
+              </div>
+            );
+          })()}
 
           <MerchantMap
             merchants={filteredMerchants}

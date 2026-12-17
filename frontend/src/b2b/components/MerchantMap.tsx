@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from "react";
-import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
+import { MapContainer, Marker, Popup, useMap } from "react-leaflet";
+import { BaseMapTile } from "./BaseMapTile";
 import L from "leaflet";
 import type { Merchant } from "../types";
 import { Eye, Clock, User, Phone } from "lucide-react";
@@ -126,10 +127,7 @@ export const MerchantMap: React.FC<MerchantMapProps> = ({
         scrollWheelZoom={true}
         className="b2b-map-container"
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-          url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-        />
+        <BaseMapTile />
 
         <MapFocusController targetMerchant={targetMerchant} />
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, Marker, Popup, useMap, useMapEvents } from "react-leaflet";
+import { BaseMapTile } from "../components/BaseMapTile";
 import L from "leaflet";
 import {
   AlertTriangle,
@@ -472,10 +473,7 @@ function DistributionPanel() {
             scrollWheelZoom
             className="b2b-map-container h-full w-full"
           >
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-              url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-            />
+            <BaseMapTile />
             <MapBridge onReady={setMapInstance} />
             <FitPoints points={mapPoints} />
             <MapClickToPick enabled={mapTargetId !== null} onPick={pickOnMap} />
@@ -825,10 +823,7 @@ function TrackingPanel() {
               scrollWheelZoom
               className="b2b-map-container h-full w-full"
             >
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-                url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-              />
+              <BaseMapTile />
               <FitPoints points={points} />
               {reps.filter((r) => r.gps).map((r) => (
                 <Marker

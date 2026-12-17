@@ -45,6 +45,42 @@ export default function OrdersTab({
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState("ALL");
   const [filterType, setFilterType] = useState("ALL");
+  const [deliveryStaff, setDeliveryStaff] = useState<Staff[]>([]);
+  const [assigningId, setAssigningId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (currentUser.role !== "ADMIN") return;
+    const token = localStorage.getItem("erp_token");
+    if (!token) return;
+    fetch("/api/staff", { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (r) => (r.ok ? r.json() : []))
+      .then((data) => {
+        const list = Array.isArray(data) ? data : [];
+        setDeliveryStaff(list.filter((s: any) => ["DELIVERY", "DRIVER", "SALES_REP", "REP"].includes(String(s.role || "").toUpperCase())));
+      })
+      .catch(() => {});
+  }, [currentUser.role]);
+
+  const assignOrder = async (orderId: number, staffId: number | null) => {
+    if (currentUser.role !== "ADMIN") return;
+    if (!Number.isInteger(orderId) || orderId <= 0) return;
+    setAssigningId(orderId);
+    try {
+      const token = localStorage.getItem("erp_token");
+      const res = await fetch(`/api/orders/${orderId}/assign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ staffId }),
+      });
+      const data = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(data?.error || "تعذر تعيين الطلب");
+      onRefresh();
+    } catch (e: any) {
+      alert(e?.message || "تعذر تعيين الطلب");
+    } finally {
+      setAssigningId(null);
+    }
+  };
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -289,6 +325,32 @@ export default function OrdersTab({
                               </span>
                             )}
                           </div>
+                          {currentUser.role === "ADMIN" && (
+                            <div className="mt-2">
+                              <label className={`block text-[10px] mb-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                                إسناد للسائق/المندوب (حسب المنطقة)
+                              </label>
+                              <select
+                                value={(order as any).assignedStaffId ?? ""}
+                                disabled={assigningId === order.id}
+                                onChange={(e) => assignOrder(order.id, e.target.value ? Number(e.target.value) : null)}
+                                className={`w-full max-w-[260px] px-2 py-1.5 rounded-lg text-[11px] border ${isDark ? "bg-slate-950 border-slate-700 text-slate-200" : "bg-white border-slate-300 text-slate-800"}`}
+                              >
+                                <option value="">— بدون تعيين —</option>
+                                {deliveryStaff.map((s: any) => {
+                                  const zones = [s.deliveryZones, s.assignedZones].filter(Boolean).join(" / ");
+                                  return (
+                                    <option key={s.id} value={s.id}>
+                                      {(s.name || s.username || `#${s.id}`)}{zones ? ` — ${zones}` : ""}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              {(order as any).assignedStaffId ? (
+                                <div className="text-[10px] mt-1 text-emerald-500">مُسند حالياً #{(order as any).assignedStaffId}</div>
+                              ) : null}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-4 px-6">
