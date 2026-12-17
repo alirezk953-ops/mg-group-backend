@@ -104,6 +104,12 @@ export default function WhatsAppTab() {
       return;
     }
 
+    const token = localStorage.getItem("erp_token");
+    if (!token) {
+      setErrorMsg("انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.");
+      return;
+    }
+
     setRequestingCode(true);
     setErrorMsg(null);
     setPairingCode(null);
@@ -111,7 +117,7 @@ export default function WhatsAppTab() {
     try {
       const res = await fetch(`${API_BASE_URL}/whatsapp/pairing-code`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ phone: normalizedPhone }),
       });
 
@@ -161,10 +167,12 @@ export default function WhatsAppTab() {
   };
 
   const handleToggleHandover = async (phoneToToggle: string, currentNeeded: boolean) => {
+    const token = localStorage.getItem("erp_token");
+    if (!token) return;
     try {
       await fetch(`${API_BASE_URL}/handover/${phoneToToggle}/toggle`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ isHumanNeeded: !currentNeeded }),
       });
       fetchHandoverSessions();
