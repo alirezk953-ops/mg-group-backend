@@ -994,12 +994,54 @@ export async function closeWhatsAppSocket(): Promise<void> {
   }
 }
 
-export async function requestPairingCode(
-  phoneNumber: string
-): Promise<{ success: boolean; code?: string; error?: string }> {
+export type PairingRequestResult = {
+  success: boolean;
+  code?: string;
+  error?: string;
+  reason?:
+    | "CONNECTED"
+    | "INVALID_PHONE"
+    | "DISABLED"
+    | "SESSION_RELINK_REQUIRED"
+    | "NOT_READY"
+    | "CONNECTION_ERROR";
+};
+
+const delayMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Waits until the underlying WebSocket of the current Baileys socket is
+ * actually open. Older code checked `ws.readyState`, which does not exist on
+ * Baileys' WebSocketClient wrapper, so it returned `true` immediately and
+ * requestPairingCode threw "Connection Closed" (surfaced as HTTP 400).
+ */
+async function waitForSocketOpen(timeoutMs: number): Promise<boolean> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    const sock = waSock;
+    if (!sock) return false;
+    const ws = (sock as any).ws;
+    const isOpen = typeof ws?.isOpen === "boolean" ? ws.isOpen : ws?.readyState === 1;
+    if (isOpen) return true;
+    if (ws?.isClosed || ws?.isClosing) return false;
+    if (isConnected) return true;
+    await delayMs(250);
+  }
+  return false;
+}
+
+export async function requestPairingCode(phoneNumber: string): Promise<PairingRequestResult> {
   try {
+    if (!isMessagingBotsEnabled()) {
+      return {
+        success: false,
+        reason: "DISABLED",
+        error: "بوت الواتساب معطّل على الخادم (ENABLE_MESSAGING_BOTS).",
+      };
+    }
+
     if (isConnected) {
-      return { success: false, error: "الواتساب متصل بالفعل!" };
+      return { success: false, reason: "CONNECTED", error: "الواتساب متصل بالفعل!" };
     }
 
     let cleanNumber = phoneNumber.replace(/[^0-9]/g, "");
@@ -1012,17 +1054,35 @@ export async function requestPairingCode(
     if (cleanNumber.length < 10 || cleanNumber.length > 15) {
       return {
         success: false,
+        reason: "INVALID_PHONE",
         error: "رقم الهاتف غير صحيح، اكتبه دولياً (مثال: 201221584153) أو المصري 01221584153",
       };
     }
 
-    // لو السوكيت القديم مات (515 / QR refs ended / 401) لازم نعمل سوكيت جديد
-    // قبل طلب الكود، وإلا بايليس يرجّع "Connection Closed" والواجهة تشوف 400 غامض.
-    if (!waSock || !socketUsable) {
-      // إذا كانت الجلسة ملغاة من الموبايل (401/loggedOut) لازم نمسح ملفات
-      // الجلسة القديمة قبل فتح سوكيت جديد، وإلا كل اتصال هيرجع 401 ومحاولة
-      // الاقتران هتفشل. المسح هنا فقط عند طلب الأدمن إعادة الربط يدويًا.
-      if (requiresManualRelink || lastDisconnectCode === DisconnectReason.loggedOut || lastDisconnectCode === 401) {
+    const sessionWasCancelled =
+      requiresManualRelink ||
+      lastDisconnectCode === DisconnectReason.loggedOut ||
+      lastDisconnectCode === 401;
+
+    if (!waSock || !socketUsable || sessionWasCancelled) {
+      // اقفل السوكيت القديم قبل مسح مجلد الجلسة، وإلا ممكن Baileys يعيد كتابة
+      // بيانات الاعتماد الملغاة بعد المسح وترجع كل محاولة 401 من جديد.
+      const oldSocket = waSock;
+      waSock = null;
+      socketUsable = false;
+      connectInProgress = false;
+      currentQR = null;
+      currentPairingCode = null;
+      try {
+        oldSocket?.end?.(new Error("Restarting WhatsApp socket for pairing"));
+      } catch {}
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      await delayMs(400);
+
+      if (sessionWasCancelled) {
         try {
           if (fs.existsSync(AUTH_DIR)) {
             fs.rmSync(AUTH_DIR, { recursive: true, force: true });
@@ -1033,65 +1093,92 @@ export async function requestPairingCode(
             "تعذر مسح جلسة الواتساب القديمة:",
             cleanupError instanceof Error ? cleanupError.message : cleanupError
           );
+          return {
+            success: false,
+            reason: "SESSION_RELINK_REQUIRED",
+            error: "تعذر مسح جلسة الواتساب القديمة. أوقف الحاوية/السيرفر وأعد المحاولة.",
+          };
         }
         requiresManualRelink = false;
         lastDisconnectCode = null;
         lastConnectionError = null;
       }
-      const oldSocket = waSock;
-      waSock = null;
-      socketUsable = false;
-      connectInProgress = false;
-      currentQR = null;
-      try {
-        oldSocket?.end?.(new Error("Restarting WhatsApp socket for pairing"));
-      } catch {}
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
+
       console.log("🔄 تهيئة اتصال جديد قبل طلب كود الاقتران");
       await connectToWhatsApp(true);
     }
 
     if (!waSock) {
-      return { success: false, error: "خدمة الواتساب غير مهيأة بعد، يرجى المحاولة بعد لحظات." };
+      return {
+        success: false,
+        reason: "NOT_READY",
+        error: "خدمة الواتساب غير مهيأة بعد، يرجى المحاولة بعد لحظات.",
+      };
     }
 
-    // Wait briefly for socket to be open; requestPairingCode fails if called too early.
-    const waitForSocketReady = async (ms: number) => {
-      const start = Date.now();
-      while (Date.now() - start < ms) {
-        const wsState = (waSock as any)?.ws?.readyState;
-        if (waSock && socketUsable && (wsState === 1 || wsState === undefined)) return true;
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      return Boolean(waSock && socketUsable);
-    };
-    await waitForSocketReady(8000);
+    const isReady = await waitForSocketOpen(15_000);
+    if (!isReady) {
+      const relinkHint = requiresManualRelink
+        ? " الجلسة تحتاج إعادة ربط — أعد المحاولة أو استخدم مسح QR."
+        : " استخدم مسح QR أو أعد المحاولة بعد لحظات.";
+      return {
+        success: false,
+        reason: requiresManualRelink ? "SESSION_RELINK_REQUIRED" : "NOT_READY",
+        error: `لم يكتمل اتصال واتساب خلال الوقت المتوقع.${relinkHint}`,
+      };
+    }
+
+    // مهلة قصيرة لإنهاء مصافحة Noise قبل إرسال أول إطار.
+    await delayMs(600);
 
     console.log("📲 جاري طلب كود اقتران WhatsApp");
-    let code: string;
-    try {
-      code = await waSock.requestPairingCode(cleanNumber);
-    } catch (err: any) {
-      const msg = String(err?.message || err || "");
-      // One safe retry for transient "Connection Closed"/not-ready states.
-      if (/connection closed|not connected|socket/i.test(msg)) {
-        await waitForSocketReady(4000);
+    let code: string | undefined;
+    let lastError: any = null;
+
+    for (let attempt = 1; attempt <= 3 && !code; attempt++) {
+      try {
         code = await waSock.requestPairingCode(cleanNumber);
-      } else {
-        throw err;
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || err || "");
+        console.error(`❌ محاولة ${attempt} لطلب كود الاقتران فشلت:`, msg);
+        if (!/connection closed|not connected|not open|socket|timed out|timeout/i.test(msg)) break;
+        if (attempt < 3) {
+          await delayMs(1_000 * attempt);
+          await waitForSocketOpen(5_000);
+        }
       }
     }
+
+    if (!code) {
+      const raw = String(lastError?.message || lastError || "");
+      if (requiresManualRelink || /logged ?out|401/i.test(raw)) {
+        return {
+          success: false,
+          reason: "SESSION_RELINK_REQUIRED",
+          error:
+            "الجلسة ملغاة من الموبايل وتحتاج إعادة ربط. اضغط تحديث الحالة ثم أعد المحاولة أو استخدم مسح QR.",
+        };
+      }
+      return {
+        success: false,
+        reason: "CONNECTION_ERROR",
+        error: "تعذر الاتصال بخادم واتساب لطلب كود الاقتران. أعد المحاولة بعد لحظات أو استخدم مسح QR.",
+      };
+    }
+
     currentPairingCode = code;
     currentQR = null;
     console.log("🔑 تم استلام كود الاقتران بنجاح (لا يتم تسجيل الكود)");
 
     return { success: true, code };
   } catch (err: any) {
-    console.error("❌ فشل توليد كود الاقتران:", err.message);
-    return { success: false, error: err.message || "حدث خطأ أثناء طلب كود الاقتران" };
+    console.error("❌ فشل توليد كود الاقتران:", err?.message || err);
+    return {
+      success: false,
+      reason: "CONNECTION_ERROR",
+      error: "حدث خطأ أثناء طلب كود الاقتران. أعد المحاولة أو استخدم مسح QR.",
+    };
   }
 }
 

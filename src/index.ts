@@ -1472,16 +1472,33 @@ app.get("/api/whatsapp/status", authMiddleware, (req: AuthenticatedRequest, res:
 app.post("/api/whatsapp/pairing-code", authMiddleware, requireRole(["ADMIN"]), pairingLimiter, async (req: Request, res: Response) => {
   try {
     const phone = typeof req.body?.phone === "string" ? req.body.phone : "";
-    const normalizedPhone = phone.replace(/[ -]/g, "");
+    const normalizedPhone = phone.replace(/[\s-]/g, "");
     if (!/^\+?\d{10,15}$/.test(normalizedPhone)) {
-      return res.status(400).json({ error: "رقم الهاتف غير صالح" });
+      return res.status(400).json({
+        error: "رقم الهاتف غير صالح. اكتبه بالصيغة الدولية مثل +201221584153 أو المحلية 01221584153.",
+      });
     }
 
     const result = await requestPairingCode(normalizedPhone);
     if (!result.success) {
       const msg = result.error || "تعذر طلب كود الاقتران حالياً";
-      const status = /متصل بالفعل/.test(msg) ? 409 : /غير مهيأة|غير متاحة|بعد لحظات|غير جاهزة/.test(msg) ? 503 : 400;
-      return res.status(status).json({ error: msg });
+      // فقط أخطاء الإدخال الحقيقية تكون 400. أخطاء الجلسة/السوكيت لازم تكون
+      // 409 أو 503 حتى لا تظهر في الواجهة كـ "Bad Request" غامض.
+      const status =
+        result.reason === "CONNECTED" || result.reason === "SESSION_RELINK_REQUIRED"
+          ? 409
+          : result.reason === "DISABLED" ||
+            result.reason === "NOT_READY" ||
+            result.reason === "CONNECTION_ERROR"
+          ? 503
+          : result.reason === "INVALID_PHONE"
+          ? 400
+          : /متصل بالفعل|إعادة ربط/.test(msg)
+          ? 409
+          : /غير مهيأة|غير متاحة|بعد لحظات|غير جاهزة|تعذر الاتصال|لم يكتمل/.test(msg)
+          ? 503
+          : 400;
+      return res.status(status).json({ error: msg, reason: result.reason });
     }
     return res.json({ success: true, code: result.code });
   } catch (error) {

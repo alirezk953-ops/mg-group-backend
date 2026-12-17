@@ -122,9 +122,37 @@ export default function WhatsAppTab() {
       }
       if (res.ok && data?.success) {
         setPairingCode(data.code || null);
-      } else {
-        setErrorMsg(data?.error || "فشل طلب كود الاقتران");
+        setErrorMsg(null);
+        void fetchStatus();
+        return;
       }
+
+      // الخادم يرجّع سبباً واضحاً (reason) مع رسالة عربية مباشرة.
+      const reason = data?.reason as string | undefined;
+      if (res.status === 429) {
+        setErrorMsg(data?.error || "محاولات اقتران كثيرة، يرجى المحاولة بعد قليل.");
+        return;
+      }
+      if (reason === "CONNECTED") {
+        setErrorMsg("الواتساب متصل بالفعل — لا حاجة لطلب كود اقتران.");
+        void fetchStatus();
+        return;
+      }
+      if (reason === "SESSION_RELINK_REQUIRED") {
+        setErrorMsg(
+          data?.error ||
+            "الجلسة ملغاة من الموبايل وتحتاج إعادة ربط. أعد المحاولة بعد لحظات أو استخدم مسح QR."
+        );
+        void fetchStatus();
+        return;
+      }
+      if (reason === "DISABLED" || reason === "NOT_READY" || reason === "CONNECTION_ERROR") {
+        setErrorMsg(data?.error || "خدمة الواتساب غير جاهزة حالياً. أعد المحاولة بعد لحظات أو استخدم مسح QR.");
+        void fetchStatus();
+        return;
+      }
+
+      setErrorMsg(data?.error || "فشل طلب كود الاقتران");
     } catch (err: any) {
       setErrorMsg("خطأ في الاتصال بالسيرفر: " + (err?.message || "تعذر الاتصال"));
     } finally {
@@ -262,6 +290,12 @@ export default function WhatsAppTab() {
                       <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-medium flex items-center gap-2">
                         <AlertCircle className="w-4 h-4 flex-shrink-0" />
                         {errorMsg}
+                      </div>
+                    )}
+
+                    {status.requiresRelink && (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] leading-relaxed">
+                        الجلسة الحالية ملغاة من الموبايل. اضغط "طلب الكود" لمسح الجلسة القديمة وبدء ربط جديد، أو استخدم "مسح QR".
                       </div>
                     )}
 
