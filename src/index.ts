@@ -69,6 +69,22 @@ assertJwtSecret();
 
 const ah = (fn: any) => (req: any, res: any, next: any) => Promise.resolve(fn(req, res, next)).catch(next);
 
+async function safeAudit(entry: { action: string; entityType: string; entityId?: number | null; performedById?: number | null; details?: any }) {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: Number(entry.entityId || 0),
+        performedById: entry.performedById ?? null,
+        details: entry.details ?? {},
+      },
+    });
+  } catch (e) {
+    console.error("[audit] failed", entry.action, e);
+  }
+}
+
 const app = express();
 
 function getBotsHealthSummary() {
@@ -1076,7 +1092,9 @@ app.put("/api/orders/:id", authMiddleware, requireRole(["ADMIN"]), async (req: R
 app.delete("/api/orders/:id", authMiddleware, requireRole(["ADMIN"]), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const result = await OrderService.deleteOrder(Number(id));
+    const orderId = Number(id);
+    const result = await OrderService.deleteOrder(orderId);
+    await safeAudit({ action: "DELETE_ORDER", entityType: "order", entityId: orderId, performedById: (req as any).user?.id ?? null });
     res.json(result);
   } catch (error: any) {
     sendClientError(res, error);
@@ -1433,6 +1451,7 @@ app.delete("/api/staff/:id", authMiddleware, requireRole(["ADMIN"]), async (req:
     }
 
     await prisma.staff.delete({ where: { id: staffId } });
+    await safeAudit({ action: "DELETE_STAFF", entityType: "staff", entityId: staffId, performedById: req.user?.id ?? null, details: { role: target.role } });
     res.json({ success: true, message: "تم حذف المستخدم بنجاح" });
   } catch (error: any) {
     sendClientError(res, error);
@@ -1560,12 +1579,14 @@ app.post("/api/expenses", authMiddleware, requireRole(["ADMIN", "EMPLOYEE"]), as
   }
 });
 
-app.delete("/api/expenses/:id", authMiddleware, requireRole(["ADMIN"]), async (req: Request, res: Response) => {
+app.delete("/api/expenses/:id", authMiddleware, requireRole(["ADMIN"]), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const expenseId = Number(id);
     await prisma.expense.delete({
-      where: { id: Number(id) },
+      where: { id: expenseId },
     });
+    await safeAudit({ action: "DELETE_EXPENSE", entityType: "expense", entityId: expenseId, performedById: (req as any).user?.id ?? null });
     res.json({ success: true, message: "تم حذف المصروف بنجاح" });
   } catch (error: any) {
     sendClientError(res, error);
