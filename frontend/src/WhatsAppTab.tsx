@@ -42,13 +42,16 @@ export default function WhatsAppTab() {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
 
   const fetchStatus = async () => {
+    const token = localStorage.getItem("erp_token");
+    if (!token) { setLoading(false); return; }
     try {
-      const res = await fetch(`${API_BASE_URL}/whatsapp/status`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
+      const res = await fetch(`${API_BASE_URL}/whatsapp/status`, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 401) { setLoading(false); return; }
       if (res.ok) {
         const data = await res.json();
-        setStatus(data);
-        if (data.pairingCode && !pairingCode) {
-          setPairingCode(data.pairingCode);
+        setStatus((prev: any) => ({ ...prev, ...(data || {}) }));
+        if (data?.pairingCode) {
+          setPairingCode((prev) => prev || data.pairingCode);
         }
       }
     } catch (err) {
@@ -59,11 +62,14 @@ export default function WhatsAppTab() {
   };
 
   const fetchHandoverSessions = async () => {
+    const token = localStorage.getItem("erp_token");
+    if (!token) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/handover`, { headers: localStorage.getItem("erp_token") ? { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } : {} });
+      const res = await fetch(`${API_BASE_URL}/handover`, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 401) return;
       if (res.ok) {
         const data = await res.json();
-        setSessions(data);
+        setSessions(Array.isArray(data) ? data : []);
       }
     } catch (err) {
       console.error("خطأ في جلب جلسات العملاء:", err);
@@ -71,19 +77,30 @@ export default function WhatsAppTab() {
   };
 
   useEffect(() => {
-    fetchStatus();
-    fetchHandoverSessions();
-    const interval = setInterval(() => {
-      fetchStatus();
-      fetchHandoverSessions();
-    }, 4000);
-    return () => clearInterval(interval);
+    let alive = true;
+    const tick = async () => {
+      if (!alive || !localStorage.getItem("erp_token")) return;
+      await fetchStatus();
+      if (!alive || !localStorage.getItem("erp_token")) return;
+      await fetchHandoverSessions();
+    };
+    void tick();
+    const interval = setInterval(() => { void tick(); }, 4000);
+    const onExpired = () => { alive = false; clearInterval(interval); };
+    window.addEventListener("auth:expired", onExpired);
+    return () => { alive = false; clearInterval(interval); window.removeEventListener("auth:expired", onExpired); };
   }, []);
 
   const handleRequestPairingCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phone.trim()) {
+    if (requestingCode) return;
+    const normalizedPhone = phone.trim().replace(/[\s-]/g, "");
+    if (!normalizedPhone) {
       setErrorMsg("يرجى إدخال رقم الهاتف");
+      return;
+    }
+    if (!/^\+?\d{10,15}$/.test(normalizedPhone)) {
+      setErrorMsg("رقم الهاتف غير صالح. استخدم الصيغة الدولية مثل +2012XXXXXXXX");
       return;
     }
 
@@ -95,17 +112,21 @@ export default function WhatsAppTab() {
       const res = await fetch(`${API_BASE_URL}/whatsapp/pairing-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: phone.trim() }),
+        body: JSON.stringify({ phone: normalizedPhone }),
       });
 
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setPairingCode(data.code);
+      const data = await res.json().catch(() => ({} as any));
+      if (res.status === 401) {
+        setErrorMsg("انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.");
+        return;
+      }
+      if (res.ok && data?.success) {
+        setPairingCode(data.code || null);
       } else {
-        setErrorMsg(data.error || "فشل طلب كود الاقتران");
+        setErrorMsg(data?.error || "فشل طلب كود الاقتران");
       }
     } catch (err: any) {
-      setErrorMsg("خطأ في الاتصال بالسيرفر: " + err.message);
+      setErrorMsg("خطأ في الاتصال بالسيرفر: " + (err?.message || "تعذر الاتصال"));
     } finally {
       setRequestingCode(false);
     }
