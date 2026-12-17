@@ -25,6 +25,9 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 
 # Copy nginx config
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Our config already enables IPv6; skip the upstream checksum script which can
+# hang on `apk manifest nginx` and block nginx from starting.
+RUN rm -f /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh
 
 # Create non-root user
 RUN addgroup -g 1001 -S nginx || true && adduser -S nginx -u 1001 || true
