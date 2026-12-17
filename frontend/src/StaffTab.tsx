@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Users, UserPlus, Shield, Trash2, Edit3, CheckCircle2, AlertCircle } from "lucide-react";
+import { Users, UserPlus, Shield, Trash2, Edit3, CheckCircle2, AlertCircle, UserX, UserCheck } from "lucide-react";
 import type { Staff } from "./types";
 
 const API_BASE_URL = "/api";
@@ -135,6 +135,45 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
         setMsg({ text: "انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.", type: "error" });
       } else {
         setMsg({ text: await readApiError(res, "فشل حذف المستخدم"), type: "error" });
+      }
+    } catch (err: any) {
+      setMsg({ text: "خطأ: " + (err?.message || "تعذر الاتصال"), type: "error" });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleActive = async (s: Staff) => {
+    if (currentRole !== "ADMIN") {
+      alert("عذراً، تعطيل/تفعيل المستخدمين متاح فقط للمدير العام (Admin)!");
+      return;
+    }
+    if (s.username === "admin") {
+      alert("لا يمكن تعطيل حساب admin الأساسي.");
+      return;
+    }
+    if (submitting) return;
+    const nextActive = s.isActive === false;
+    if (!nextActive && !confirm("تعطيل المستخدم يمنعه من تسجيل الدخول مع الحفاظ على بياناته المرتبطة. متابعة؟")) return;
+
+    setSubmitting(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/staff/${s.id}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      if (res.ok) {
+        setMsg({
+          text: nextActive ? "تم تفعيل المستخدم بنجاح!" : "تم تعطيل المستخدم مع الحفاظ على بياناته.",
+          type: "success",
+        });
+        await fetchStaff();
+      } else if (res.status === 401) {
+        setMsg({ text: "انتهت الجلسة. يرجى تسجيل الدخول مرة أخرى.", type: "error" });
+      } else {
+        setMsg({ text: await readApiError(res, "فشل تغيير حالة المستخدم"), type: "error" });
       }
     } catch (err: any) {
       setMsg({ text: "خطأ: " + (err?.message || "تعذر الاتصال"), type: "error" });
@@ -296,7 +335,14 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
                 staffList.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-800/30 transition-colors">
                     <td className="py-4 px-6 font-mono text-xs text-slate-400">#{s.id}</td>
-                    <td className="py-4 px-6 font-semibold text-slate-100">{s.name}</td>
+                    <td className="py-4 px-6 font-semibold text-slate-100">
+                      {s.name}
+                      {s.isActive === false && (
+                        <span className="mr-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/10 text-red-400 border border-red-500/30">
+                          معطّل
+                        </span>
+                      )}
+                    </td>
                     <td className="py-4 px-6 font-mono text-xs text-slate-300">@{s.username}</td>
                     <td className="py-4 px-6">
                       {s.role === "ADMIN" ? (
@@ -329,6 +375,18 @@ export default function StaffTab({ currentRole }: { currentRole: Staff["role"] }
                           title="تعديل المستخدم"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleToggleActive(s)}
+                          disabled={currentRole !== "ADMIN" || s.username === "admin" || submitting}
+                          className={`p-1.5 rounded-lg border transition-colors disabled:opacity-30 ${
+                            s.isActive === false
+                              ? "bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
+                              : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/30"
+                          }`}
+                          title={s.isActive === false ? "تفعيل المستخدم" : "تعطيل المستخدم (بديل آمن عن الحذف)"}
+                        >
+                          {s.isActive === false ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
                         </button>
                         <button
                           onClick={() => handleDelete(s.id)}

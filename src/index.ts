@@ -1309,6 +1309,7 @@ app.get("/api/staff", authMiddleware, requireRole(["ADMIN"]), async (_req: Reque
         deliveryZones: true,
         baseSalary: true,
         commissionPerOrder: true,
+        isActive: true,
         createdAt: true,
       },
     });
@@ -1397,6 +1398,21 @@ app.put("/api/staff/:id", authMiddleware, requireRole(["ADMIN"]), async (req: Re
       }
     }
 
+    // منع تعطيل آخر مدير نشط (بديل الحذف الآمن للمستخدمين المرتبطين ببيانات).
+    if (isActive === false) {
+      const target = await prisma.staff.findUnique({
+        where: { id: staffId },
+        select: { role: true, isActive: true },
+      });
+      if (!target) return res.status(404).json({ error: "المستخدم غير موجود" });
+      if (target.role === "ADMIN" && target.isActive) {
+        const activeAdmins = await prisma.staff.count({ where: { role: "ADMIN", isActive: true } });
+        if (activeAdmins <= 1) {
+          return res.status(400).json({ error: "لا يمكن تعطيل آخر حساب مدير نشط في النظام" });
+        }
+      }
+    }
+
     const updated = await prisma.staff.update({
       where: { id: staffId },
       data: {
@@ -1430,6 +1446,48 @@ app.put("/api/staff/:id", authMiddleware, requireRole(["ADMIN"]), async (req: Re
   }
 });
 
+// الحقول المرتبطة بجدول Staff والتي تمنع الحذف النهائي (Foreign Keys).
+// نعرضها بالعربي بدل رسالة Prisma العامة (P2003) عشان الأدمن يعرف يعمل إيه.
+const STAFF_DELETE_LINKED_FIELDS: ReadonlyArray<readonly [string, string]> = [
+  ["assignedOrders", "أوردرات توصيل مسندة"],
+  ["repLoads", "تحميلات/عهد مناديب"],
+  ["issuedLoads", "تحميلات/عهد أصدرها"],
+  ["driverConfirmedLoads", "تحميلات أكدها كسائق"],
+  ["custodyLedgers", "قيود عهدة"],
+  ["createdCustodyLogs", "قيود عهدة أنشأها"],
+  ["productUnits", "وحدات منتجات (سيريالات)"],
+  ["assignedMerchants", "معارض/تجار مسندة"],
+  ["createdMerchants", "معارض/تجار أضافها"],
+  ["visits", "زيارات ميدانية"],
+  ["tripLocationUpdates", "تحديثات مواقع رحلات"],
+  ["repOrders", "أوردرات ميدانية"],
+  ["cashHandovers", "توريدات نقدية"],
+  ["reviewedHandovers", "توريدات نقدية راجعها"],
+  ["attendances", "سجلات حضور"],
+  ["repRoutes", "خطوط سير"],
+  ["createdRepRoutes", "خطوط سير أنشأها"],
+  ["driverTrips", "رحلات كسائق"],
+  ["repTrips", "رحلات كمندوب"],
+  ["supervisorTrips", "رحلات كمشرف"],
+  ["createdTrips", "رحلات أنشأها"],
+  ["preparedLoadSheets", "كشوف تحميل جهزها"],
+  ["checkedLoadSheets", "كشوف تحميل راجعها"],
+  ["approvedLoadSheets", "كشوف تحميل اعتمدها"],
+  ["verifiedLocations", "مواقع عملاء تم التحقق منها"],
+  ["auditLogs", "سجلات تدقيق (Audit Log)"],
+];
+
+function describeLinkedStaffRecords(counts: unknown): string[] {
+  if (!counts || typeof counts !== "object") return [];
+  const record = counts as Record<string, unknown>;
+  const labels: string[] = [];
+  for (const [key, label] of STAFF_DELETE_LINKED_FIELDS) {
+    const count = Number(record[key] ?? 0);
+    if (Number.isFinite(count) && count > 0) labels.push(`${label} (${count})`);
+  }
+  return labels;
+}
+
 app.delete("/api/staff/:id", authMiddleware, requireRole(["ADMIN"]), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const staffId = Number(req.params.id);
@@ -1440,7 +1498,42 @@ app.delete("/api/staff/:id", authMiddleware, requireRole(["ADMIN"]), async (req:
       return res.status(400).json({ error: "لا يمكنك حذف حسابك الحالي" });
     }
 
-    const target = await prisma.staff.findUnique({ where: { id: staffId }, select: { role: true } });
+    const target = await prisma.staff.findUnique({
+      where: { id: staffId },
+      select: {
+        role: true,
+        _count: {
+          select: {
+            assignedOrders: true,
+            verifiedLocations: true,
+            auditLogs: true,
+            repLoads: true,
+            issuedLoads: true,
+            driverConfirmedLoads: true,
+            custodyLedgers: true,
+            createdCustodyLogs: true,
+            productUnits: true,
+            assignedMerchants: true,
+            createdMerchants: true,
+            visits: true,
+            tripLocationUpdates: true,
+            repOrders: true,
+            cashHandovers: true,
+            reviewedHandovers: true,
+            attendances: true,
+            repRoutes: true,
+            createdRepRoutes: true,
+            driverTrips: true,
+            repTrips: true,
+            supervisorTrips: true,
+            createdTrips: true,
+            preparedLoadSheets: true,
+            checkedLoadSheets: true,
+            approvedLoadSheets: true,
+          },
+        },
+      },
+    });
     if (!target) return res.status(404).json({ error: "المستخدم غير موجود" });
 
     if (target.role === "ADMIN") {
@@ -1450,10 +1543,31 @@ app.delete("/api/staff/:id", authMiddleware, requireRole(["ADMIN"]), async (req:
       }
     }
 
+    // سبب مباشر بدل ما ننتظر فشل الـ FK ونرجّع رسالة عامة.
+    const linked = describeLinkedStaffRecords(target._count);
+    if (linked.length > 0) {
+      return res.status(409).json({
+        error: `لا يمكن حذف المستخدم لوجود بيانات مرتبطة به: ${linked.join("، ")}. انقل البيانات لمستخدم آخر أو عطّل الحساب (تعطيل المستخدم) بدلاً من الحذف.`,
+        linked,
+      });
+    }
+
     await prisma.staff.delete({ where: { id: staffId } });
     await safeAudit({ action: "DELETE_STAFF", entityType: "staff", entityId: staffId, performedById: req.user?.id ?? null, details: { role: target.role } });
     res.json({ success: true, message: "تم حذف المستخدم بنجاح" });
   } catch (error: any) {
+    // سباق نادر: بيانات اتضافت بين الفحص والحذف، أو قيد FK مش موجود في العدّاد.
+    if (error?.code === "P2003" || error?.code === "P2014") {
+      const constraint = String(error?.meta?.field_name || error?.meta?.constraint || "");
+      console.error("Staff delete blocked by FK constraint:", constraint || error?.message);
+      return res.status(409).json({
+        error:
+          "لا يمكن حذف المستخدم لوجود بيانات مرتبطة به (أوردرات، عهدة، تحميلات، خطوط سير، رحلات...). انقل البيانات لمستخدم آخر أو عطّل الحساب بدلاً من الحذف.",
+      });
+    }
+    if (error?.code === "P2025") {
+      return res.status(404).json({ error: "المستخدم غير موجود" });
+    }
     sendClientError(res, error);
   }
 });

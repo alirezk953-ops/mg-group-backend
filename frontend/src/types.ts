@@ -52,6 +52,7 @@ export interface Staff {
   name: string;
   role: "ADMIN" | "SUPPORT" | "EMPLOYEE" | "DELIVERY";
   staffType?: "REP" | "DRIVER";
+  isActive?: boolean;
   createdAt: string;
 }
 
