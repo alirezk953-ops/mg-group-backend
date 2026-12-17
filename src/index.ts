@@ -1479,8 +1479,9 @@ app.post("/api/whatsapp/pairing-code", authMiddleware, requireRole(["ADMIN"]), p
 
     const result = await requestPairingCode(normalizedPhone);
     if (!result.success) {
-      // أرجّع السبب الحقيقي بدل رسالة عامة عشان الواجهة توضّح للمستخدم
-      return res.status(400).json({ error: result.error || "تعذر طلب كود الاقتران حالياً" });
+      const msg = result.error || "تعذر طلب كود الاقتران حالياً";
+      const status = /متصل بالفعل/.test(msg) ? 409 : /غير مهيأة|غير متاحة|بعد لحظات|غير جاهزة/.test(msg) ? 503 : 400;
+      return res.status(status).json({ error: msg });
     }
     return res.json({ success: true, code: result.code });
   } catch (error) {

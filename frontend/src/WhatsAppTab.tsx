@@ -27,7 +27,7 @@ interface SessionRecord {
 }
 
 export default function WhatsAppTab() {
-  const [status, setStatus] = useState<{ isConnected: boolean; qr: string | null; pairingCode?: string | null }>({
+  const [status, setStatus] = useState<{ isConnected: boolean; qr: string | null; pairingCode?: string | null; status?: string; error?: string; requiresRelink?: boolean; enabled?: boolean }>({
     isConnected: false,
     qr: null,
     pairingCode: null,
@@ -318,14 +318,29 @@ export default function WhatsAppTab() {
                         <QRCodeSVG value={status.qr} size={200} level="M" />
                       </div>
                     ) : (
-                      <div className="py-8 text-center text-slate-400 text-xs">
-                        <RefreshCw className="w-6 h-6 animate-spin text-emerald-500 mx-auto mb-2" />
-                        جاري توليد رمز الـ QR Code...
+                      <div className="py-6 text-center text-slate-400 text-xs space-y-2">
+                        {(status.status === "connecting" || status.status === "reconnecting" || status.status === "awaiting_pairing") && !status.error ? (
+                          <>
+                            <RefreshCw className="w-6 h-6 animate-spin text-emerald-500 mx-auto mb-2" />
+                            <div>{status.status === "reconnecting" ? "جارٍ إعادة الاتصال بالواتساب..." : "جاري تجهيز جلسة الواتساب..."}</div>
+                          </>
+                        ) : (
+                          <>
+                            <AlertCircle className="w-6 h-6 text-amber-400 mx-auto mb-2" />
+                            <div className="font-bold text-slate-200">لا يوجد رمز QR حالياً</div>
+                          </>
+                        )}
+                        {status.error && <div className="text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg p-2">{status.error}</div>}
+                        {status.requiresRelink && <div className="text-amber-300">الجلسة تحتاج إعادة ربط. استخدم "كود الـ 8 أرقام" أو اضغط تحديث الحالة.</div>}
+                        {status.status === "disabled" && <div className="text-amber-300">بوت الواتساب معطّل من إعدادات الخادم (ENABLE_MESSAGING_BOTS).</div>}
                       </div>
                     )}
                     <p className="text-xs text-slate-400 text-center">
-                      امسح الرمز بكاميرا الواتساب لربط الجهاز خلال ثوانٍ
+                      {status.qr ? "امسح الرمز بكاميرا الواتساب لربط الجهاز خلال ثوانٍ" : "إذا لم يظهر QR، استخدم كود الـ 8 أرقام أو اضغط تحديث الحالة."}
                     </p>
+                    <button type="button" onClick={() => { void fetchStatus(); }} className="mx-auto block text-[11px] px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">
+                      تحديث الحالة
+                    </button>
                   </div>
                 )}
               </div>

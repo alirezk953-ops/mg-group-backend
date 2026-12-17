@@ -1058,8 +1058,32 @@ export async function requestPairingCode(
       return { success: false, error: "خدمة الواتساب غير مهيأة بعد، يرجى المحاولة بعد لحظات." };
     }
 
+    // Wait briefly for socket to be open; requestPairingCode fails if called too early.
+    const waitForSocketReady = async (ms: number) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        const wsState = (waSock as any)?.ws?.readyState;
+        if (waSock && socketUsable && (wsState === 1 || wsState === undefined)) return true;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      return Boolean(waSock && socketUsable);
+    };
+    await waitForSocketReady(8000);
+
     console.log("📲 جاري طلب كود اقتران WhatsApp");
-    const code = await waSock.requestPairingCode(cleanNumber);
+    let code: string;
+    try {
+      code = await waSock.requestPairingCode(cleanNumber);
+    } catch (err: any) {
+      const msg = String(err?.message || err || "");
+      // One safe retry for transient "Connection Closed"/not-ready states.
+      if (/connection closed|not connected|socket/i.test(msg)) {
+        await waitForSocketReady(4000);
+        code = await waSock.requestPairingCode(cleanNumber);
+      } else {
+        throw err;
+      }
+    }
     currentPairingCode = code;
     currentQR = null;
     console.log("🔑 تم استلام كود الاقتران بنجاح (لا يتم تسجيل الكود)");
