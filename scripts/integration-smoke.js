@@ -64,16 +64,41 @@ async function main() {
     ok('05P_bot_state_dedupe_atomic', c1 === true && c2 === false, { c1, c2 });
     ok('05P_bot_state_ttl_expiry', expGot === null, { expGot });
 
-    // cleanup
-    try { await prisma.custodyLedger.deleteMany({ where: { loadId: load.id } }); } catch {}
-    try { await prisma.custodyAuditLog.deleteMany({ where: { entityType: 'rep_loads', entityId: load.id } }); } catch {}
-    try { await prisma.repLoad.deleteMany({ where: { id: load.id } }); } catch {}
-    try { await prisma.product.deleteMany({ where: { id: { in: [prod.id, prod2.id] } } }); } catch {}
-    try { await prisma.orderItem.deleteMany({ where: { orderId: { in: orderIds } } }); } catch {}
-    try { await prisma.warranty.deleteMany({ where: { orderId: { in: orderIds } } }); } catch {}
-    try { await prisma.order.deleteMany({ where: { id: { in: orderIds } } }); } catch {}
-    try { await prisma.user.deleteMany({ where: { phone: { in: userPhones.concat(['058' + String(stamp).slice(-8)]) } } }); } catch {}
-    try { await prisma.staff.deleteMany({ where: { id: { in: [rep.id, admin.id] } } }); } catch {}
+    // cleanup: remove every trace of this test run (including append-only tables).
+    // The custody_ledger / audit_log tables are protected by immutability triggers,
+    // so we disable them inside the cleanup transaction and re-enable before commit.
+    try {
+      const sqlIn = (arr) => (arr.length ? arr.map(Number).join(',') : '-1');
+      const sqlTextIn = (arr) => (arr.length ? arr.map((v) => `'${String(v).replace(/'/g, "''")}'`).join(',') : "''");
+      const productIds = [prod.id, prod2.id];
+      const staffIds = [rep.id, admin.id];
+      const phones = userPhones.concat(['058' + String(stamp).slice(-8)]);
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`ALTER TABLE custody_ledger DISABLE TRIGGER trg_custody_ledger_immutable`);
+        await tx.$executeRawUnsafe(`ALTER TABLE audit_log DISABLE TRIGGER trg_audit_log_immutable`);
+        const ledgerRows = await tx.$queryRawUnsafe(`SELECT id FROM custody_ledger WHERE load_id = ${Number(loadId)}`);
+        const ledgerIds = ledgerRows.map((r) => Number(r.id));
+        await tx.$executeRawUnsafe(`DELETE FROM custody_ledger WHERE load_id = ${Number(loadId)}`);
+        await tx.$executeRawUnsafe(
+          `DELETE FROM audit_log WHERE (entity_type = 'rep_loads' AND entity_id = ${Number(loadId)})` +
+          ` OR (entity_type = 'custody_ledger' AND entity_id IN (${sqlIn(ledgerIds)}))` +
+          ` OR (entity_type = 'product' AND entity_id IN (${sqlIn(productIds)}))` +
+          ` OR actor_id IN (${sqlIn(staffIds)})`
+        );
+        await tx.$executeRawUnsafe(`DELETE FROM product_units WHERE current_load_id = ${Number(loadId)}`);
+        await tx.$executeRawUnsafe(`DELETE FROM rep_loads WHERE id = ${Number(loadId)}`);
+        await tx.$executeRawUnsafe(`DELETE FROM "WarrantyRecord" WHERE "customerPhone" IN (${sqlTextIn(phones)})`);
+        await tx.$executeRawUnsafe(`DELETE FROM "OrderItem" WHERE "orderId" IN (${sqlIn(orderIds)})`);
+        await tx.$executeRawUnsafe(`DELETE FROM "Order" WHERE id IN (${sqlIn(orderIds)})`);
+        await tx.$executeRawUnsafe(`DELETE FROM "Product" WHERE id IN (${sqlIn(productIds)})`);
+        await tx.$executeRawUnsafe(`DELETE FROM "User" WHERE phone IN (${sqlTextIn(phones)})`);
+        await tx.$executeRawUnsafe(`DELETE FROM "Staff" WHERE id IN (${sqlIn(staffIds)})`);
+        await tx.$executeRawUnsafe(`ALTER TABLE custody_ledger ENABLE TRIGGER trg_custody_ledger_immutable`);
+        await tx.$executeRawUnsafe(`ALTER TABLE audit_log ENABLE TRIGGER trg_audit_log_immutable`);
+      }, { timeout: 60000 });
+    } catch (cleanupErr) {
+      console.error('TEST CLEANUP FAILED (manual cleanup needed):', cleanupErr);
+    }
 
     const failed = results.filter(r => !r.pass);
     console.log(JSON.stringify({ ok: failed.length === 0, passed: results.length - failed.length, failed: failed.length, results }, null, 2));
