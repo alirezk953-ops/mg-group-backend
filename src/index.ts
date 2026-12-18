@@ -627,16 +627,26 @@ app.post("/api/products", authMiddleware, requireRole(["ADMIN"]), async (req: Re
     }
 
     const safeStock = nonNegativeInteger(stock, "المخزون");
-    const safeShowroom = showroomStock === undefined ? 0 : nonNegativeInteger(showroomStock, "مخزون المعرض");
-    const safeWarehouse = warehouseStock === undefined ? safeStock - safeShowroom : nonNegativeInteger(warehouseStock, "مخزون المخزن");
+    const hasShowroom = showroomStock !== undefined && showroomStock !== null && showroomStock !== "";
+    const hasWarehouse = warehouseStock !== undefined && warehouseStock !== null && warehouseStock !== "";
+    let safeShowroom = hasShowroom ? nonNegativeInteger(showroomStock, "مخزون المعرض") : undefined;
+    let safeWarehouse = hasWarehouse ? nonNegativeInteger(warehouseStock, "مخزون المخزن") : undefined;
+    if (safeShowroom === undefined) {
+      safeShowroom = safeWarehouse === undefined ? 0 : safeStock - safeWarehouse;
+    }
+    if (safeWarehouse === undefined) {
+      safeWarehouse = safeStock - safeShowroom;
+    }
+    if (safeShowroom < 0) {
+      return res.status(400).json({ error: "مخزون المخزن لا يمكن أن يتجاوز المخزون الإجمالي" });
+    }
     if (safeWarehouse < 0) {
       return res.status(400).json({ error: "مخزون المعرض لا يمكن أن يتجاوز المخزون الإجمالي" });
     }
     if (safeStock !== safeShowroom + safeWarehouse) {
-      return res.status(400).json({ error: "يجب أن يساوي المخزون الإجمالي مجموع مخزون المعرض والمخزن" });
-    }
-    if (safeShowroom + safeWarehouse !== safeStock) {
-      return res.status(400).json({ error: "يجب أن يساوي المخزون الإجمالي مجموع مخزون المعرض والمخزن" });
+      return res.status(400).json({
+        error: `يجب أن يساوي المخزون الإجمالي مجموع مخزون المعرض والمخزن (الإجمالي ${safeStock}، المعرض ${safeShowroom}، المخزن ${safeWarehouse})`,
+      });
     }
 
     const product = await prisma.product.create({
@@ -691,12 +701,54 @@ app.put("/api/products/:id", authMiddleware, requireRole(["ADMIN"]), async (req:
 
     const existing = await prisma.product.findUnique({ where: { id: productId } });
     if (!existing) return res.status(404).json({ error: "المنتج غير موجود" });
-    const nextStock = stock === undefined ? existing.stock : Number(stock);
-    const nextShowroom = showroomStock === undefined ? existing.showroomStock : Number(showroomStock);
-    const nextWarehouse = warehouseStock === undefined ? existing.warehouseStock : Number(warehouseStock);
-    if (stock !== undefined || showroomStock !== undefined || warehouseStock !== undefined) {
+    // Derive the missing stock bucket so partial updates (e.g. only total stock,
+    // or only showroom) stay consistent: stock === showroomStock + warehouseStock.
+    const stockFieldsTouched =
+      (stock !== undefined && stock !== null && stock !== "") ||
+      (showroomStock !== undefined && showroomStock !== null && showroomStock !== "") ||
+      (warehouseStock !== undefined && warehouseStock !== null && warehouseStock !== "");
+    const pStock = stock !== undefined && stock !== null && stock !== "" ? Number(stock) : undefined;
+    const pShowroom = showroomStock !== undefined && showroomStock !== null && showroomStock !== "" ? Number(showroomStock) : undefined;
+    const pWarehouse = warehouseStock !== undefined && warehouseStock !== null && warehouseStock !== "" ? Number(warehouseStock) : undefined;
+    let nextStock = pStock ?? existing.stock;
+    let nextShowroom = pShowroom ?? existing.showroomStock;
+    let nextWarehouse = pWarehouse ?? existing.warehouseStock;
+    if (stockFieldsTouched) {
+      if (pStock !== undefined && pShowroom === undefined && pWarehouse === undefined) {
+        // Total changed only: keep showroom when possible, put the rest in warehouse.
+        if (nextShowroom > nextStock) {
+          nextShowroom = nextStock;
+          nextWarehouse = 0;
+        } else {
+          nextWarehouse = nextStock - nextShowroom;
+        }
+      } else if (pShowroom !== undefined && pWarehouse !== undefined && pStock === undefined) {
+        nextStock = nextShowroom + nextWarehouse;
+      } else if (pStock !== undefined && pShowroom !== undefined && pWarehouse === undefined) {
+        if (nextShowroom > nextStock) {
+          return res.status(400).json({ error: "مخزون المعرض لا يمكن أن يتجاوز المخزون الإجمالي" });
+        }
+        nextWarehouse = nextStock - nextShowroom;
+      } else if (pStock !== undefined && pWarehouse !== undefined && pShowroom === undefined) {
+        if (nextWarehouse > nextStock) {
+          return res.status(400).json({ error: "مخزون المخزن لا يمكن أن يتجاوز المخزون الإجمالي" });
+        }
+        nextShowroom = nextStock - nextWarehouse;
+      } else if (pStock === undefined && pShowroom !== undefined && pWarehouse === undefined) {
+        if (nextShowroom > nextStock) {
+          return res.status(400).json({ error: "مخزون المعرض لا يمكن أن يتجاوز المخزون الإجمالي" });
+        }
+        nextWarehouse = nextStock - nextShowroom;
+      } else if (pStock === undefined && pWarehouse !== undefined && pShowroom === undefined) {
+        if (nextWarehouse > nextStock) {
+          return res.status(400).json({ error: "مخزون المخزن لا يمكن أن يتجاوز المخزون الإجمالي" });
+        }
+        nextShowroom = nextStock - nextWarehouse;
+      }
       if (nextStock !== nextShowroom + nextWarehouse) {
-        return res.status(400).json({ error: "يجب أن يساوي المخزون الإجمالي مجموع مخزون المعرض والمخزن" });
+        return res.status(400).json({
+          error: `يجب أن يساوي المخزون الإجمالي مجموع مخزون المعرض والمخزن (الإجمالي ${nextStock}، المعرض ${nextShowroom}، المخزن ${nextWarehouse})`,
+        });
       }
     }
 
@@ -708,9 +760,7 @@ app.put("/api/products/:id", authMiddleware, requireRole(["ADMIN"]), async (req:
         ...(wholesalePrice !== undefined && { wholesalePrice: (wholesalePrice === null || wholesalePrice === "" || isNaN(Number(wholesalePrice))) ? null : Number(wholesalePrice) }),
         ...(costPrice !== undefined && { costPrice: (costPrice === null || costPrice === "" || isNaN(Number(costPrice))) ? null : Number(costPrice) }),
         ...(category && { category: String(category).trim() }),
-        ...(stock !== undefined && !isNaN(Number(stock)) && { stock: Number(stock) }),
-        ...(showroomStock !== undefined && !isNaN(Number(showroomStock)) && { showroomStock: Number(showroomStock) }),
-        ...(warehouseStock !== undefined && !isNaN(Number(warehouseStock)) && { warehouseStock: Number(warehouseStock) }),
+        ...(stockFieldsTouched && { stock: nextStock, showroomStock: nextShowroom, warehouseStock: nextWarehouse }),
         ...(minStockThreshold !== undefined && !isNaN(Number(minStockThreshold)) && { minStockThreshold: Number(minStockThreshold) }),
         ...(warrantyMonths !== undefined && !isNaN(Number(warrantyMonths)) && { warrantyMonths: Number(warrantyMonths) }),
         ...(imageUrl !== undefined && { imageUrl: imageUrl ? String(imageUrl).trim() : null }),

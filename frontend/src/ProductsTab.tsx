@@ -31,6 +31,17 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
       return;
     }
 
+    const totalStock = Math.max(0, Math.floor(Number(stock) || 0));
+    const showroom = Math.max(0, Math.floor(Number(showroomStock) || 0));
+    const warehouse = Math.max(0, Math.floor(Number(warehouseStock) || 0));
+    if (totalStock !== showroom + warehouse) {
+      setMessage({
+        text: `المخزون الإجمالي (${totalStock}) لازم يساوي مخزون المعرض (${showroom}) + المخزن (${warehouse})`,
+        type: "error",
+      });
+      return;
+    }
+
     setSubmitting(true);
     setMessage(null);
 
@@ -50,9 +61,9 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
           price: Number(price),
           wholesalePrice: wholesalePrice ? Number(wholesalePrice) : null,
           costPrice: costPrice ? Number(costPrice) : null,
-          stock: Number(stock),
-          showroomStock: showroomStock ? Number(showroomStock) : 0,
-          warehouseStock: warehouseStock ? Number(warehouseStock) : Number(stock),
+          stock: totalStock,
+          showroomStock: showroom,
+          warehouseStock: warehouse,
           minStockThreshold: Number(minStockThreshold) || 3,
           warrantyMonths: Number(warrantyMonths) || 12,
         }),
@@ -90,6 +101,38 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
     setEditingProduct(null);
   };
 
+  // إجمالي المخزون = مخزون المعرض + مخزون المخزن دائماً (لتفادي رفض الـ Backend).
+  const toStockNumber = (value: string) => {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+
+  const handleTotalStockChange = (value: string) => {
+    setStock(value);
+    if (value === "") return;
+    const total = toStockNumber(value);
+    let showroom = toStockNumber(showroomStock);
+    if (showroom > total) showroom = total;
+    setShowroomStock(String(showroom));
+    setWarehouseStock(String(total - showroom));
+  };
+
+  const handleShowroomStockChange = (value: string) => {
+    setShowroomStock(value);
+    const showroom = toStockNumber(value);
+    const currentTotal = toStockNumber(stock);
+    const nextTotal = Math.max(currentTotal, showroom);
+    setStock(String(nextTotal));
+    setWarehouseStock(String(nextTotal - showroom));
+  };
+
+  const handleWarehouseStockChange = (value: string) => {
+    setWarehouseStock(value);
+    const warehouse = toStockNumber(value);
+    const showroom = toStockNumber(showroomStock);
+    setStock(String(showroom + warehouse));
+  };
+
   const handleEdit = (product: Product) => {
     setEditingProduct(product);
     setName(product.name);
@@ -97,9 +140,11 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
     setPrice(product.price.toString());
     setWholesalePrice(product.wholesalePrice ? product.wholesalePrice.toString() : "");
     setCostPrice(product.costPrice ? product.costPrice.toString() : "");
-    setStock(product.stock.toString());
-    setShowroomStock((product.showroomStock ?? 0).toString());
-    setWarehouseStock((product.warehouseStock ?? product.stock).toString());
+    const prShowroom = product.showroomStock ?? 0;
+    const prWarehouse = product.warehouseStock ?? Math.max(0, product.stock - prShowroom);
+    setShowroomStock(prShowroom.toString());
+    setWarehouseStock(prWarehouse.toString());
+    setStock((prShowroom + prWarehouse).toString());
     setWarrantyMonths((product.warrantyMonths || 12).toString());
     setMinStockThreshold((product.minStockThreshold || 3).toString());
     setMessage(null);
@@ -256,7 +301,7 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
                   type="number"
                   placeholder="25"
                   value={stock}
-                  onChange={(e) => setStock(e.target.value)}
+                  onChange={(e) => handleTotalStockChange(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -269,7 +314,7 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
                   type="number"
                   placeholder="5"
                   value={showroomStock}
-                  onChange={(e) => setShowroomStock(e.target.value)}
+                  onChange={(e) => handleShowroomStockChange(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -282,7 +327,7 @@ export default function ProductsTab({ products, onRefresh }: ProductsTabProps) {
                   type="number"
                   placeholder="20"
                   value={warehouseStock}
-                  onChange={(e) => setWarehouseStock(e.target.value)}
+                  onChange={(e) => handleWarehouseStockChange(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-amber-500"
                 />
               </div>
